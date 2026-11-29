@@ -17,16 +17,30 @@ export function sessionLayout(tmux: Tmux, session: string): string | undefined {
   return out?.trim() || undefined;
 }
 
-/** Running sessions → their `@pk_layout` ('' if not a pk session). */
+/** Running sessions → their `@pk_layout` ('' if not a pk session), most recently attached first. */
 export function runningSessions(tmux: Tmux): Map<string, string> {
-  const out = tmux.query(['list-sessions', '-F', `#{session_name}\t#{${LAYOUT_OPTION}}`]);
-  const map = new Map<string, string>();
+  const out = tmux.query([
+    'list-sessions',
+    '-F',
+    `#{session_name}\t#{${LAYOUT_OPTION}}\t#{session_last_attached}`,
+  ]);
+  const rows: [string, string, number][] = [];
   for (const line of out?.split('\n') ?? []) {
     if (!line) continue;
-    const [name = '', layout = ''] = line.split('\t');
-    map.set(name, layout);
+    const [name = '', layout = '', last = ''] = line.split('\t');
+    rows.push([name, layout, Number(last) || 0]);
   }
-  return map;
+  rows.sort((a, b) => b[2] - a[2]);
+  return new Map(rows.map(([name, layout]) => [name, layout]));
+}
+
+/**
+ * The session this shell runs in. Call only when `$TMUX` is set. `pane` ($TMUX_PANE) pins the answer to
+ * our pane; without it tmux picks a session itself. Undefined when unknown.
+ */
+export function currentSession(tmux: Tmux, pane?: string): string | undefined {
+  const target = pane ? ['-t', pane] : [];
+  return tmux.query(['display-message', '-p', ...target, '#{session_name}'])?.trim() || undefined;
 }
 
 export function killSession(tmux: Tmux, session: string): void {
