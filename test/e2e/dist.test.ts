@@ -83,6 +83,7 @@ describe('node dist/pk.js', () => {
     expect(node(['nope'], { PK_CONFIG: seedFile }).code).toBe(1);
     expect(node(['clipboard', 'nope'], { PK_CONFIG: seedFile }).code).toBe(1);
     expect(node(['--fresh', '--attach'], { PK_CONFIG: seedFile }).code).toBe(1);
+    expect(node(['switch', 'nope'], { PK_CONFIG: seedFile }).code).toBe(1);
     expect(node(['ls'], { PK_CONFIG: seedFile, PATH: '/nonexistent' }).code).not.toBe(0);
     const bad = join(tmp, 'bad.json');
     writeFileSync(bad, '{ "projects": { "ls": {} } }');

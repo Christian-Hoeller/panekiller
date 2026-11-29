@@ -9,6 +9,7 @@ const SUBCOMMAND_HELP: Record<(typeof SUBCOMMANDS)[number], string> = {
   edit: 'edit the config',
   kill: 'kill a project session',
   add: 'add the current directory as a project',
+  switch: 'pick a session and jump to it',
   completions: 'print the shell completion script',
   help: 'show help',
 };
@@ -28,7 +29,7 @@ function projectCandidates(config: Config, ids = Object.keys(config.projects)): 
 
 /**
  * Completion candidates. `words` are the words after `pk`, the last one being the word under the cursor
- * (possibly empty). `running` holds running session names (only consulted for `kill`).
+ * (possibly empty). `running` holds running session names (only consulted for `kill` and `switch`).
  */
 export function completionCandidates(
   config: Config,
@@ -39,6 +40,7 @@ export function completionCandidates(
   const before = words.slice(0, -1).filter((w) => !w.startsWith('-'));
   const [first] = before;
   if (current.startsWith('-')) {
+    if (first === 'switch') return FLAG_HELP.filter((f) => f.value === '--dry-run');
     return first === undefined || config.projects[first] ? FLAG_HELP : [];
   }
   if (before.length === 0) {
@@ -57,6 +59,16 @@ export function completionCandidates(
       ...projectCandidates(
         config,
         ids.filter((id) => !up.includes(id)),
+      ),
+    ];
+  }
+  if (first === 'switch') {
+    const live = running();
+    return [
+      ...[...live].map((s) => ({ value: s, description: 'running' })),
+      ...projectCandidates(
+        config,
+        Object.keys(config.projects).filter((id) => !live.has(sessionName(id))),
       ),
     ];
   }

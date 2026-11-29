@@ -20,7 +20,17 @@ const values = (words: string[], running: string[] = []) =>
   completionCandidates(config, words, () => new Set(running)).map((c) => c.value);
 
 test('word 1: projects + subcommands', () => {
-  expect(values([''])).toEqual(['nms', 'clipboard', 'ls', 'edit', 'kill', 'add', 'completions', 'help']);
+  expect(values([''])).toEqual([
+    'nms',
+    'clipboard',
+    'ls',
+    'edit',
+    'kill',
+    'add',
+    'switch',
+    'completions',
+    'help',
+  ]);
   expect(values([])).toEqual(values(['']));
 });
 
@@ -38,6 +48,15 @@ test('after kill: running projects first', () => {
   expect(completionCandidates(config, ['kill', ''], () => new Set(['clipboard']))[0]?.description).toBe(
     'running',
   );
+});
+
+test('after switch: running sessions first, then projects not running', () => {
+  expect(values(['switch', ''], ['scratch', 'clipboard'])).toEqual(['scratch', 'clipboard', 'nms']);
+  const c = completionCandidates(config, ['switch', ''], () => new Set(['scratch']));
+  expect(c.map((x) => x.description)).toEqual(['running', '~/nms', '~/clipboard']);
+  expect(values(['switch', '--dry-run', ''])).toEqual(['nms', 'clipboard']);
+  expect(values(['switch', '--'])).toEqual(['--dry-run']);
+  expect(values(['switch', 'nms', ''])).toEqual([]);
 });
 
 test('flags', () => {

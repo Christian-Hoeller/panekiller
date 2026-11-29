@@ -48,6 +48,8 @@ describe('parseArgs', () => {
     expect(err(['x', '--frsh'])).toBe('Unknown flag --frsh. Did you mean --fresh? See pk --help.');
     expect(err(['x', '--layout', 'web'])).toStartWith('Unknown flag --layout.');
     expect(err(['kill', '--fresh'])).toStartWith('Unknown flag --fresh.');
+    expect(err(['switch', '--attach'])).toBe('Unknown flag --attach. See pk --help.');
+    expect(err(['switch', '--dry'])).toBe('Unknown flag --dry. Did you mean --dry-run? See pk --help.');
   });
 
   test('too many positionals', () => {
@@ -66,6 +68,16 @@ describe('parseArgs', () => {
     expect(err(['completions'])).toBe('Usage: pk completions zsh (only zsh is supported).');
     expect(err(['ls', 'x'])).toBe('pk ls takes no arguments (got: x).');
     expect(err(['kill', 'a', 'b'])).toBe('pk kill takes at most one project.');
+    expect(parseArgs(['switch'])).toEqual({ kind: 'switch', dryRun: false });
+    expect(parseArgs(['switch', 'blog'])).toEqual({ kind: 'switch', name: 'blog', dryRun: false });
+    expect(parseArgs(['switch', '--dry-run'])).toEqual({ kind: 'switch', dryRun: true });
+    expect(parseArgs(['switch', '--dry-run', 'blog'])).toEqual({
+      kind: 'switch',
+      name: 'blog',
+      dryRun: true,
+    });
+    expect(parseArgs(['switch', 'blog', '-h'])).toEqual({ kind: 'help' });
+    expect(err(['switch', 'a', 'b'])).toBe('pk switch takes at most one session.');
   });
 
   test('help / version anywhere', () => {

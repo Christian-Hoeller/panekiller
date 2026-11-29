@@ -6,6 +6,7 @@ import { editCommand } from './commands/edit';
 import { killCommand } from './commands/kill';
 import { lsCommand } from './commands/ls';
 import { openCommand } from './commands/open';
+import { switchCommand } from './commands/switch';
 import { loadConfig } from './config/load';
 import type { Context } from './context';
 import { runningSessions } from './tmux/session';
@@ -48,6 +49,8 @@ export async function main(argv: string[], ctx: Context): Promise<number> {
         return killCommand(ctx, cmd.project);
       case 'add':
         return await addCommand(ctx);
+      case 'switch':
+        return await switchCommand(ctx, cmd);
       case 'open':
         return await openCommand(ctx, cmd);
     }

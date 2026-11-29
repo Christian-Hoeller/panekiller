@@ -94,6 +94,7 @@
             "edit",
             "kill",
             "add",
+            "switch",
             "completions",
             "help"
           ]
