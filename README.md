@@ -128,7 +128,7 @@ Location: `$PK_CONFIG`, else `${XDG_CONFIG_HOME:-~/.config}/panekiller/config.js
 | `name` | string | pane title when `paneTitles` is on |
 | `env` | `{ [key]: string }` | merged over project/layout env |
 
-Merge order: `settings` ← project ← layout ← pane. Objects merge, arrays replace. Project ids can't be `ls`, `edit`, `kill`, `add`, `completions` or `help`.
+Merge order: `settings` ← project ← layout ← pane. Objects merge, arrays replace. Project ids can't be `ls`, `edit`, `kill`, `add`, `switch`, `completions` or `help` (`switch` is new: rename a project called that before upgrading).
 
 Errors point at the spot: `projects.clipboard.layouts[1].id: required when layouts is an array`.
 
@@ -166,6 +166,7 @@ Each pane runs your normal interactive shell; `pk` types the command into it. Th
 | `pk edit` | open the config in `$EDITOR` (fallback `nvim`), validate when it closes |
 | `pk kill [project]` | kill the project's session (default: project of `$PWD`) |
 | `pk add` | add `$PWD` as a project, picking scripts from `package.json` and workspaces (`dev*` preselected) |
+| `pk switch [name]` | pick a running tmux session or a configured project and jump to it |
 | `pk completions zsh` | print the zsh completion script |
 
 | Flag | |
@@ -181,6 +182,19 @@ Inside tmux, `pk` switches the client to the session instead of nesting.
 Exit codes: `0` ok, `1` user error (unknown id, invalid config, missing path), `2` tmux missing or failing.
 
 ![pk ls and pk kill](assets/demo-ls.gif)
+
+## Switching sessions
+
+`pk switch` lists every running tmux session (pk or not) first, then the configured projects that aren't running. Type to filter, Enter to jump. Sessions are ordered by last use, so Enter alone takes you back to the previous one.
+
+```sh
+pk switch            # picker
+pk switch scratch    # straight to a running session, or build and enter a project
+```
+
+A name matches a running session first, then a project id. Projects that aren't running are built with their default layout. Inside tmux it switches the client, outside it attaches. `--dry-run` prints the tmux commands; without a terminal a name is required.
+
+![pick a session and jump to it](assets/demo-switch.gif)
 
 ## Existing sessions
 
@@ -201,7 +215,7 @@ Enter attaches. `--attach` and `--fresh` skip the question; without a terminal (
 eval "$(pk completions zsh)"
 ```
 
-Completes projects and subcommands, the layouts of a project, running sessions first after `pk kill`, and flags. Reads the config live, so new projects show up right away.
+Completes projects and subcommands, the layouts of a project, running sessions first after `pk kill` and `pk switch`, and flags. Reads the config live, so new projects show up right away.
 
 ![tab completion for projects and layouts](assets/demo-completion.gif)
 
