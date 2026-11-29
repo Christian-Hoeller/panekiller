@@ -3,8 +3,8 @@ import type { Tmux } from '../../src/tmux/client';
 
 export type FakeTmux = Tmux & { calls: string[][]; sessions: Map<string, string> };
 
-/** In-memory tmux: records every call, knows which sessions exist and their @pk_layout. */
-export function fakeTmux(sessions: Record<string, string> = {}): FakeTmux {
+/** In-memory tmux: records every call, knows which sessions exist, their @pk_layout and the current one. */
+export function fakeTmux(sessions: Record<string, string> = {}, current?: string): FakeTmux {
   const state = new Map(Object.entries(sessions));
   const calls: string[][] = [];
   let id = 0;
@@ -18,6 +18,7 @@ export function fakeTmux(sessions: Record<string, string> = {}): FakeTmux {
       const [cmd] = args;
       if (cmd === 'has-session') return state.has(target(args)) ? '' : null;
       if (cmd === 'show-options') return state.get(target(args)) ?? null;
+      if (cmd === 'display-message') return current === undefined ? null : `${current}\n`;
       if (cmd === 'list-sessions') {
         return state.size ? [...state].map(([n, l]) => `${n}\t${l}`).join('\n') : null;
       }
@@ -47,13 +48,13 @@ export type FakeContext = Context & {
 };
 
 export function fakeContext(
-  over: Partial<Context> & { sessions?: Record<string, string>; answers?: string[] } = {},
+  over: Partial<Context> & { sessions?: Record<string, string>; current?: string; answers?: string[] } = {},
 ): FakeContext {
   const stdout: string[] = [];
   const stderr: string[] = [];
-  const tmuxFake = fakeTmux(over.sessions);
+  const tmuxFake = fakeTmux(over.sessions, over.current);
   const answers = [...(over.answers ?? [])];
-  const { sessions: _s, answers: _a, ...rest } = over;
+  const { sessions: _s, current: _c, answers: _a, ...rest } = over;
   return {
     env: {},
     cwd: '/',

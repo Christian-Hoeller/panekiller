@@ -207,6 +207,61 @@ describe('ls / kill', () => {
   });
 });
 
+describe('switch', () => {
+  const inside = { PK_CONFIG: configFile, TMUX: '/tmp/x,1,0', TMUX_PANE: '%3' };
+
+  test('running session: inside tmux switches the client', async () => {
+    const c = ctx({ env: inside, sessions: { shop: 'dev', scratch: '' }, current: 'shop' });
+    expect(await main(['switch', 'scratch'], c)).toBe(0);
+    expect(c.tmuxFake.calls).toContainEqual(['display-message', '-p', '-t', '%3', '#{session_name}']);
+    expect(c.tmuxFake.calls.at(-1)).toEqual(['switch-client', '-t', '=scratch']);
+  });
+
+  test('running session: outside tmux attaches, never asks for the current session', async () => {
+    const c = ctx({ sessions: { scratch: '' } });
+    expect(await main(['switch', 'scratch'], c)).toBe(0);
+    expect(cmds(c)).not.toContain('display-message');
+    expect(c.tmuxFake.calls.at(-1)).toEqual(['attach-session', '-t', '=scratch']);
+  });
+
+  test('project not running: builds it with the default layout, no prompt', async () => {
+    const c = ctx({ env: inside, sessions: { scratch: '' }, current: 'scratch' });
+    expect(await main(['switch', 'shop'], c)).toBe(0);
+    expect(cmds(c)).toContain('new-session');
+    expect(c.tmuxFake.sessions.get('shop')).toBe('dev');
+    expect(c.tmuxFake.calls.at(-1)).toEqual(['switch-client', '-t', '=shop']);
+  });
+
+  test('current session → message, exit 0', async () => {
+    const c = ctx({ env: inside, sessions: { shop: 'dev' }, current: 'shop' });
+    expect(await main(['switch', 'shop'], c)).toBe(0);
+    expect(c.stdout).toEqual(['Already in session "shop".']);
+    expect(cmds(c)).not.toContain('switch-client');
+  });
+
+  test('unknown name → exit 1 listing sessions and projects', async () => {
+    const c = ctx({ sessions: { scratch: '' } });
+    expect(await main(['switch', 'shpo'], c)).toBe(1);
+    expect(c.stderr[0]).toBe(
+      'pk: Unknown session "shpo". Did you mean "shop"?\nValid sessions: scratch, shop, blog',
+    );
+  });
+
+  test('no name without a TTY → exit 1', async () => {
+    const c = ctx({ sessions: { scratch: '' } });
+    expect(await main(['switch'], c)).toBe(1);
+    expect(c.stderr[0]).toContain('pk switch <name>');
+    expect(c.tmuxFake.calls).toEqual([]);
+  });
+
+  test('nothing to offer → message, exit 0', async () => {
+    writeFileSync(configFile, '{}');
+    const c = ctx({ env: inside, isTTY: true, sessions: { shop: '' }, current: 'shop' });
+    expect(await main(['switch'], c)).toBe(0);
+    expect(c.stdout[0]).toStartWith('Nothing to switch to');
+  });
+});
+
 describe('edit', () => {
   test('editorCommand', () => {
     expect(editorCommand({})).toEqual(['nvim']);

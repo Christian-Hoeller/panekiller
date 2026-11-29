@@ -329,3 +329,62 @@ describe('inside tmux', () => {
     expect(w.panes('=shop:apps', '#{pane_current_command}')).toEqual([['zsh']]);
   });
 });
+
+describe('switch', () => {
+  const fake = '/tmp/fake,1,0';
+  const last = (r: { stdout: string }) => r.stdout.trim().split('\n').at(-1);
+
+  beforeEach(() => {
+    w.project('shop');
+    w.project('blog');
+    w.writeConfig({
+      settings: settings(),
+      projects: {
+        shop: { root: '~/projects/shop', layouts: { panes: ['true'] } },
+        blog: { root: '~/projects/blog', layouts: { panes: ['true'] } },
+      },
+    });
+  });
+
+  test('running pk session: switch-client inside tmux, attach-session outside', () => {
+    expect(w.pk(['blog', '-d']).code).toBe(0);
+    expect(w.pk(['shop', '-d']).code).toBe(0);
+    const pane = w.tmux('display-message', '-p', '-t', '=shop:', '#{pane_id}');
+    const inside = w.pk(['switch', 'blog', '--dry-run'], { env: { TMUX: fake, TMUX_PANE: pane } });
+    expect(inside.code).toBe(0);
+    expect(last(inside)).toBe(`tmux -L ${w.socket} switch-client -t =blog`);
+    expect(last(w.pk(['switch', 'blog', '--dry-run']))).toBe(`tmux -L ${w.socket} attach-session -t =blog`);
+  });
+
+  test('the current session (from $TMUX_PANE) is not re-entered', () => {
+    expect(w.pk(['shop', '-d']).code).toBe(0);
+    expect(w.pk(['blog', '-d']).code).toBe(0);
+    const pane = w.tmux('display-message', '-p', '-t', '=shop:', '#{pane_id}');
+    const r = w.pk(['switch', 'shop'], { env: { TMUX: fake, TMUX_PANE: pane } });
+    expect(r).toMatchObject({ code: 0, stdout: 'Already in session "shop".\n' });
+  });
+
+  test('a non-pk session is reachable by name', () => {
+    w.tmux('new-session', '-d', '-s', 'scratch');
+    const r = w.pk(['switch', 'scratch', '--dry-run']);
+    expect(r.code).toBe(0);
+    expect(last(r)).toBe(`tmux -L ${w.socket} attach-session -t =scratch`);
+    expect(w.pk(['__complete', 'switch', '']).stdout).toBe(
+      'scratch:running\nshop:~/projects/shop\nblog:~/projects/blog\n',
+    );
+  });
+
+  test('a project that is not running is created, then entered', () => {
+    const r = w.pk(['switch', 'blog', '--dry-run'], { env: { TMUX: fake } });
+    expect(r.code).toBe(0);
+    expect(r.stdout).toContain(`tmux -L ${w.socket} new-session -d -s blog`);
+    expect(last(r)).toBe(`tmux -L ${w.socket} switch-client -t =blog`);
+  });
+
+  test('unknown name → exit 1', () => {
+    w.tmux('new-session', '-d', '-s', 'scratch');
+    const r = w.pk(['switch', 'nope']);
+    expect(r.code).toBe(1);
+    expect(r.stderr).toBe('pk: Unknown session "nope".\nValid sessions: scratch, shop, blog\n');
+  });
+});

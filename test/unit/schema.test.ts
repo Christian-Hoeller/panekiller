@@ -32,9 +32,9 @@ describe('config schema', () => {
   });
 
   test('reserved ids are rejected', () => {
-    for (const id of ['ls', 'edit', 'kill', 'add', 'completions', 'help']) {
+    for (const id of ['ls', 'edit', 'kill', 'add', 'switch', 'completions', 'help']) {
       expect(issues({ projects: { [id]: { root: '/r', layouts: { panes: ['x'] } } } })).toEqual([
-        `projects.${id}: "${id}" is a reserved word (ls, edit, kill, add, completions, help)`,
+        `projects.${id}: "${id}" is a reserved word (ls, edit, kill, add, switch, completions, help)`,
       ]);
     }
   });
@@ -123,7 +123,7 @@ describe('config schema', () => {
     const projects = (s.properties as Record<string, Record<string, unknown>>).projects;
     expect(projects?.propertyNames).toEqual({
       pattern: '^[a-z0-9][a-z0-9-_]*$',
-      not: { enum: ['ls', 'edit', 'kill', 'add', 'completions', 'help'] },
+      not: { enum: ['ls', 'edit', 'kill', 'add', 'switch', 'completions', 'help'] },
     });
     expect(jsonSchemaText().endsWith('}\n')).toBe(true);
   });

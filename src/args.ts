@@ -14,12 +14,13 @@ export type Command =
   | { kind: 'edit' }
   | { kind: 'kill'; project?: string }
   | { kind: 'add' }
+  | { kind: 'switch'; name?: string; dryRun: boolean }
   | { kind: 'completions'; shell: 'zsh' }
   | { kind: 'complete'; words: string[] }
   | { kind: 'help' }
   | { kind: 'version' };
 
-export const SUBCOMMANDS = ['ls', 'edit', 'kill', 'add', 'completions', 'help'] as const;
+export const SUBCOMMANDS = ['ls', 'edit', 'kill', 'add', 'switch', 'completions', 'help'] as const;
 
 export const OPEN_FLAGS = ['--fresh', '--attach', '--dry-run', '--detached', '-d'] as const;
 const GLOBAL_FLAGS = ['--help', '-h', '--version', '-v'] as const;
@@ -52,6 +53,18 @@ export function parseArgs(argv: readonly string[]): Command {
       if (flag) throw unknownFlag(flag, GLOBAL_FLAGS);
       if (rest.length > 1) throw new PkError('pk kill takes at most one project.');
       return rest[0] === undefined ? { kind: 'kill' } : { kind: 'kill', project: rest[0] };
+    }
+    case 'switch': {
+      let dryRun = false;
+      const positionals: string[] = [];
+      for (const a of rest) {
+        if (a === '--dry-run') dryRun = true;
+        else if (a.startsWith('-')) throw unknownFlag(a, ['--dry-run', ...GLOBAL_FLAGS]);
+        else positionals.push(a);
+      }
+      if (positionals.length > 1) throw new PkError('pk switch takes at most one session.');
+      const [name] = positionals;
+      return { kind: 'switch', ...(name !== undefined && { name }), dryRun };
     }
     case 'completions': {
       if (rest.length !== 1 || rest[0] !== 'zsh') {
@@ -93,6 +106,7 @@ Usage:
   pk edit                    open the config in $EDITOR, validate after
   pk kill [project]          kill the project's session (default: project of $PWD)
   pk add                     add $PWD as a project (interactive)
+  pk switch [name]           pick a tmux session or project and jump to it
   pk completions zsh         print the zsh completion script
 
 Flags (open):
