@@ -5,8 +5,8 @@ import { applyEdits, modify } from 'jsonc-parser';
 import { loadConfig } from '../config/load';
 import { ID_PATTERN, RESERVED_IDS } from '../config/schema';
 import type { Context } from '../context';
-import { PkError } from '../util/errors';
 import { isInside, tildify } from '../util/paths';
+import { cancelled } from './prompt';
 
 export type ScriptCandidate = {
   /** Directory relative to the root, '' for the root itself. */
@@ -119,14 +119,6 @@ export function validateId(id: string, existing: readonly string[]): string | un
   if ((RESERVED_IDS as readonly string[]).includes(id)) return `"${id}" is reserved.`;
   if (existing.includes(id)) return `"${id}" already exists.`;
   return undefined;
-}
-
-function cancelled<T>(v: T): Exclude<T, symbol> {
-  if (p.isCancel(v)) {
-    p.cancel('Cancelled.');
-    throw new PkError('Cancelled.', 0);
-  }
-  return v as Exclude<T, symbol>;
 }
 
 async function pickPanes(candidates: ScriptCandidate[], root: string, message: string): Promise<PaneEntry[]> {
