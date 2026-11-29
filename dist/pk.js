@@ -157,7 +157,7 @@ function unknownMessage(kind, input, candidates, where = "") {
 }
 
 // src/args.ts
-var SUBCOMMANDS = ["ls", "edit", "kill", "add", "completions", "help"], OPEN_FLAGS = ["--fresh", "--attach", "--dry-run", "--detached", "-d"], GLOBAL_FLAGS = ["--help", "-h", "--version", "-v"];
+var SUBCOMMANDS = ["ls", "edit", "kill", "add", "switch", "completions", "help"], OPEN_FLAGS = ["--fresh", "--attach", "--dry-run", "--detached", "-d"], GLOBAL_FLAGS = ["--help", "-h", "--version", "-v"];
 function unknownFlag(flag, valid) {
   let guess = closest(flag, valid);
   return new PkError(`Unknown flag ${flag}.${guess ? ` Did you mean ${guess}?` : ""} See pk --help.`);
@@ -188,6 +188,20 @@ function parseArgs(argv) {
       if (rest.length > 1)
         throw new PkError("pk kill takes at most one project.");
       return rest[0] === void 0 ? { kind: "kill" } : { kind: "kill", project: rest[0] };
+    }
+    case "switch": {
+      let dryRun = !1, positionals2 = [];
+      for (let a of rest)
+        if (a === "--dry-run")
+          dryRun = !0;
+        else if (a.startsWith("-"))
+          throw unknownFlag(a, ["--dry-run", ...GLOBAL_FLAGS]);
+        else
+          positionals2.push(a);
+      if (positionals2.length > 1)
+        throw new PkError("pk switch takes at most one session.");
+      let [name] = positionals2;
+      return { kind: "switch", ...name !== void 0 && { name }, dryRun };
     }
     case "completions": {
       if (rest.length !== 1 || rest[0] !== "zsh")
@@ -230,6 +244,7 @@ Usage:
   pk edit                    open the config in $EDITOR, validate after
   pk kill [project]          kill the project's session (default: project of $PWD)
   pk add                     add $PWD as a project (interactive)
+  pk switch [name]           pick a tmux session or project and jump to it
   pk completions zsh         print the zsh completion script
 
 Flags (open):
@@ -1409,6 +1424,90 @@ var E$1 = (l, e, w, p2, b2, C3 = !1) => {
       x.push(n2);
   return c2 && x.push(M2), x;
 };
+function E(t2) {
+  return t2.label ?? String(t2.value ?? "");
+}
+function P2(t2, c2) {
+  if (!t2)
+    return !0;
+  let n2 = (c2.label ?? String(c2.value ?? "")).toLowerCase(), i = (c2.hint ?? "").toLowerCase(), r2 = String(c2.value).toLowerCase(), o2 = t2.toLowerCase();
+  return n2.includes(o2) || i.includes(o2) || r2.includes(o2);
+}
+function j(t2, c2) {
+  let n2 = [];
+  for (let i of c2)
+    t2.includes(i.value) && n2.push(i);
+  return n2;
+}
+var autocomplete = (t2) => new T$1({
+  options: t2.options,
+  initialValue: t2.initialValue !== void 0 ? [t2.initialValue] : void 0,
+  initialUserInput: t2.initialUserInput,
+  placeholder: t2.placeholder,
+  completeOnTab: t2.completeOnTab,
+  filter: t2.filter ?? ((n2, i) => P2(n2, i)),
+  signal: t2.signal,
+  input: t2.input,
+  output: t2.output,
+  validate: t2.validate,
+  render() {
+    let n2 = t2.withGuide ?? settings.withGuide, i = n2 ? [`${styleText2("gray", S_BAR)}`, `${symbol(this.state)}  ${t2.message}`] : [`${symbol(this.state)}  ${t2.message}`], r2 = this.userInput, o2 = this.options, m2 = t2.placeholder, p2 = r2 === "" && m2 !== void 0, $ = (l, s) => {
+      let a2 = E(l), u3 = l.hint && l.value === this.focusedValue ? styleText2("dim", ` (${l.hint})`) : "";
+      switch (s) {
+        case "active":
+          return `${styleText2("green", S_RADIO_ACTIVE)} ${a2}${u3}`;
+        case "inactive":
+          return `${styleText2("dim", S_RADIO_INACTIVE)} ${styleText2("dim", a2)}`;
+        case "disabled":
+          return `${styleText2("gray", S_RADIO_INACTIVE)} ${styleText2(["strikethrough", "gray"], a2)}`;
+      }
+    };
+    switch (this.state) {
+      case "submit": {
+        let l = j(this.selectedValues, o2), s = l.length > 0 ? `  ${styleText2("dim", l.map(E).join(", "))}` : "", a2 = n2 ? styleText2("gray", S_BAR) : "";
+        return `${i.join(`
+`)}
+${a2}${s}`;
+      }
+      case "cancel": {
+        let l = r2 ? `  ${styleText2(["strikethrough", "dim"], r2)}` : "", s = n2 ? styleText2("gray", S_BAR) : "";
+        return `${i.join(`
+`)}
+${s}${l}`;
+      }
+      default: {
+        let l = this.state === "error" ? "yellow" : "cyan", s = n2 ? `${styleText2(l, S_BAR)}  ` : "", a2 = n2 ? styleText2(l, S_BAR_END) : "", u3 = "";
+        if (this.isNavigating || p2) {
+          let d = p2 ? m2 : r2;
+          u3 = d !== "" ? ` ${styleText2("dim", d)}` : "";
+        } else
+          u3 = ` ${this.userInputWithCursor}`;
+        let V = this.filteredOptions.length !== o2.length ? styleText2("dim", ` (${this.filteredOptions.length} match${this.filteredOptions.length === 1 ? "" : "es"})`) : "", b2 = this.filteredOptions.length === 0 && r2 ? [`${s}${styleText2("yellow", "No matches found")}`] : [], y = this.state === "error" ? [`${s}${styleText2("yellow", this.error)}`] : [];
+        n2 && i.push(`${s.trimEnd()}`), i.push(`${s}${styleText2("dim", "Search:")}${u3}${V}`, ...b2, ...y);
+        let S = [
+          `${styleText2("dim", "↑/↓")} to select`,
+          ...t2.completeOnTab ? [`${styleText2("dim", "Tab:")} complete`] : [],
+          `${styleText2("dim", "Enter:")} confirm`,
+          `${styleText2("dim", "Type:")} to search`
+        ], g2 = [`${s}${S.join(" • ")}`, a2], O = this.filteredOptions.length === 0 ? [] : limitOptions({
+          cursor: this.cursor,
+          options: this.filteredOptions,
+          columnPadding: n2 ? 3 : 0,
+          rowPadding: i.length + g2.length,
+          style: (d, f2) => $(d, d.disabled ? "disabled" : f2 ? "active" : "inactive"),
+          maxItems: t2.maxItems,
+          output: t2.output
+        });
+        return [
+          ...i,
+          ...O.map((d) => `${s}${d}`),
+          ...g2
+        ].join(`
+`);
+      }
+    }
+  }
+}).prompt();
 var confirm = (e) => {
   let a2 = e.active ?? "Yes", o2 = e.inactive ?? "No";
   return new r({
@@ -3930,19 +4029,19 @@ var _a, NEVER = /* @__PURE__ */ Object.freeze({
   status: "aborted"
 }), _zodDesc = { value: void 0, enumerable: !1 }, _E = "captureStackTrace" in Error ? Error : null;
 function newError(Definition) {
-  let E = _E;
-  if (E) {
-    let saved = E.stackTraceLimit;
+  let E2 = _E;
+  if (E2) {
+    let saved = E2.stackTraceLimit;
     if (typeof saved === "number") {
       try {
-        E.stackTraceLimit = 0;
+        E2.stackTraceLimit = 0;
       } catch {
         return _E = null, new Definition;
       }
       try {
         return new Definition;
       } finally {
-        E.stackTraceLimit = saved;
+        E2.stackTraceLimit = saved;
       }
     }
   }
@@ -19604,7 +19703,7 @@ function date4(params) {
   return _coercedDate(ZodDate, params);
 }
 // src/config/schema.ts
-var ID_PATTERN = /^[a-z0-9][a-z0-9-_]*$/, RESERVED_IDS = ["ls", "edit", "kill", "add", "completions", "help"], id = exports_external.string().regex(ID_PATTERN, "must match ^[a-z0-9][a-z0-9-_]*$ (lowercase, digits, - and _)"), env = exports_external.record(exports_external.string(), exports_external.string()), editorSchema = exports_external.strictObject({
+var ID_PATTERN = /^[a-z0-9][a-z0-9-_]*$/, RESERVED_IDS = ["ls", "edit", "kill", "add", "switch", "completions", "help"], id = exports_external.string().regex(ID_PATTERN, "must match ^[a-z0-9][a-z0-9-_]*$ (lowercase, digits, - and _)"), env = exports_external.record(exports_external.string(), exports_external.string()), editorSchema = exports_external.strictObject({
   enabled: exports_external.boolean().default(!0).describe("Append an editor window to every session"),
   windowName: exports_external.string().min(1).default("editor"),
   cmd: exports_external.string().default("nvim .").describe("Typed into the editor window")
@@ -19839,6 +19938,13 @@ function findProjectByCwd(cwd, roots, real = safeRealpath) {
   return best?.id;
 }
 
+// src/commands/prompt.ts
+function cancelled(v) {
+  if (isCancel(v))
+    throw cancel("Cancelled."), new PkError("Cancelled.", 0);
+  return v;
+}
+
 // src/commands/add.ts
 function readPackage(dir) {
   try {
@@ -19915,11 +20021,6 @@ function validateId(id2, existing) {
   if (existing.includes(id2))
     return `"${id2}" already exists.`;
   return;
-}
-function cancelled(v) {
-  if (isCancel(v))
-    throw cancel("Cancelled."), new PkError("Cancelled.", 0);
-  return v;
 }
 async function pickPanes(candidates, root, message) {
   if (!candidates.length) {
@@ -20035,6 +20136,7 @@ var SUBCOMMAND_HELP = {
   edit: "edit the config",
   kill: "kill a project session",
   add: "add the current directory as a project",
+  switch: "pick a session and jump to it",
   completions: "print the shell completion script",
   help: "show help"
 }, FLAG_HELP = [
@@ -20050,8 +20152,11 @@ function projectCandidates(config2, ids = Object.keys(config2.projects)) {
 }
 function completionCandidates(config2, words, running) {
   let current = words.at(-1) ?? "", before = words.slice(0, -1).filter((w) => !w.startsWith("-")), [first] = before;
-  if (current.startsWith("-"))
+  if (current.startsWith("-")) {
+    if (first === "switch")
+      return FLAG_HELP.filter((f2) => f2.value === "--dry-run");
     return first === void 0 || config2.projects[first] ? FLAG_HELP : [];
+  }
   if (before.length === 0)
     return [
       ...projectCandidates(config2),
@@ -20064,6 +20169,13 @@ function completionCandidates(config2, words, running) {
     return [
       ...up.map((id2) => ({ value: id2, description: "running" })),
       ...projectCandidates(config2, ids.filter((id2) => !up.includes(id2)))
+    ];
+  }
+  if (first === "switch") {
+    let live = running();
+    return [
+      ...[...live].map((s) => ({ value: s, description: "running" })),
+      ...projectCandidates(config2, Object.keys(config2.projects).filter((id2) => !live.has(sessionName(id2))))
     ];
   }
   if (first === "completions")
@@ -20141,15 +20253,23 @@ function sessionLayout(tmux, session) {
   return tmux.query(["show-options", "-qv", "-t", exactTarget(session), "@pk_layout"])?.trim() || void 0;
 }
 function runningSessions(tmux) {
-  let out = tmux.query(["list-sessions", "-F", "#{session_name}\t#{@pk_layout}"]), map2 = /* @__PURE__ */ new Map;
+  let out = tmux.query([
+    "list-sessions",
+    "-F",
+    "#{session_name}\t#{@pk_layout}\t#{session_last_attached}"
+  ]), rows = [];
   for (let line of out?.split(`
 `) ?? []) {
     if (!line)
       continue;
-    let [name = "", layout = ""] = line.split("\t");
-    map2.set(name, layout);
+    let [name = "", layout = "", last = ""] = line.split("\t");
+    rows.push([name, layout, Number(last) || 0]);
   }
-  return map2;
+  return rows.sort((a2, b2) => b2[2] - a2[2]), new Map(rows.map(([name, layout]) => [name, layout]));
+}
+function currentSession(tmux, pane) {
+  let target = pane ? ["-t", pane] : [];
+  return tmux.query(["display-message", "-p", ...target, "#{session_name}"])?.trim() || void 0;
 }
 function killSession(tmux, session) {
   tmux.exec(["kill-session", "-t", exact(session)]);
@@ -20357,6 +20477,54 @@ function killCommand(ctx, project) {
   return ctx.out(`No session running for "${id2}".`), 0;
 }
 
+// src/commands/switch.ts
+function switchEntries(config2, running, current) {
+  let sessions = [...running].map(([name, layout]) => ({
+    name,
+    hint: name === current ? "current" : layout ? `layout ${layout}` : "tmux session",
+    running: !0
+  })), projects = Object.keys(config2.projects).filter((id2) => !running.has(sessionName(id2))).map((id2) => ({ name: id2, hint: "not running", running: !1 }));
+  return [...sessions, ...projects];
+}
+function resolveTarget(name, config2, running) {
+  if (running.has(name))
+    return { kind: "session", session: name };
+  if (config2.projects[name])
+    return { kind: "project", id: name, session: sessionName(name) };
+  return { kind: "unknown", candidates: switchEntries(config2, running, void 0).map((e) => e.name) };
+}
+async function pick2(entries, current) {
+  let initial = entries.find((e) => e.running && e.name !== current) ?? entries[0];
+  return cancelled(await autocomplete({
+    message: "Switch to",
+    options: entries.map((e) => ({ value: e.name, label: e.name, hint: e.hint })),
+    ...initial && { initialValue: initial.name },
+    filter: (search, o2) => (o2.label ?? "").toLowerCase().includes(search.toLowerCase())
+  }));
+}
+async function switchCommand(ctx, cmd) {
+  if (cmd.name === void 0 && !ctx.isTTY)
+    throw new PkError("No terminal to show the picker in. Pass a name: pk switch <name>");
+  let { config: config2 } = loadConfig({ env: ctx.env, home: ctx.home, notice: ctx.err }), tmux = ctx.tmux({ dryRun: cmd.dryRun }), inside = Boolean(ctx.env.TMUX), running = runningSessions(tmux), current = inside ? currentSession(tmux, ctx.env.TMUX_PANE) : void 0, name = cmd.name;
+  if (name === void 0) {
+    let entries = switchEntries(config2, running, current);
+    if (!entries.some((e) => e.name !== current))
+      return ctx.out("Nothing to switch to: no other running session and no projects configured."), 0;
+    name = await pick2(entries, current);
+  }
+  let target = resolveTarget(name, config2, running);
+  if (target.kind === "unknown")
+    throw new PkError(unknownMessage("session", name, target.candidates));
+  if (target.session === current)
+    return ctx.out(`Already in session "${target.session}".`), 0;
+  if (target.kind === "session")
+    return enterSession(tmux, target.session, inside), 0;
+  return openCommand(ctx, {
+    project: target.id,
+    flags: { attach: !0, fresh: !1, dryRun: cmd.dryRun, detached: !1 }
+  });
+}
+
 // src/main.ts
 var VERSION = version;
 function complete(ctx, words) {
@@ -20387,6 +20555,8 @@ async function main(argv, ctx) {
         return killCommand(ctx, cmd.project);
       case "add":
         return await addCommand(ctx);
+      case "switch":
+        return await switchCommand(ctx, cmd);
       case "open":
         return await openCommand(ctx, cmd);
     }
