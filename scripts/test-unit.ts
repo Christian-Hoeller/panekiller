@@ -28,7 +28,7 @@ const GATES: { name: string; match: (f: string) => boolean; min: number }[] = [
   { name: 'src/layout', match: (f) => f.startsWith('src/layout/'), min: 95 },
   { name: 'src/util', match: (f) => f.startsWith('src/util/'), min: 95 },
   { name: 'args + decide', match: (f) => f === 'src/args.ts' || f === 'src/commands/decide.ts', min: 95 },
-  { name: 'overall (src)', match: (f) => f.startsWith('src/'), min: 80 },
+  { name: 'overall (src)', match: (f) => f.startsWith('src/'), min: 95 },
 ];
 
 let failed = false;
