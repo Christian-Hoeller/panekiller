@@ -1,29 +1,34 @@
 name: Release
 
+# Every push to main that passed CI (lint, format, typecheck, all tests, drift checks) is released.
+# The version comes from the last v* tag + conventional commits since (scripts/next-version.ts);
+# tags are the source of truth, package.json in the repo is not bumped (main is protected).
 on:
-  push:
-    tags: ["v*"]
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
-  ci:
-    uses: ./.github/workflows/ci.yml
-
   publish:
-    needs: ci
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: write
       id-token: write # npm trusted publishing (OIDC)
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
 
-      - name: Tag matches package.json version
-        run: |
-          version="$(node -p "require('./package.json').version")"
-          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::tag $GITHUB_REF_NAME does not match package.json version $version"
-            exit 1
-          fi
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
 
       # trusted publishing needs npm >= 11.5.1, which ships with Node 24
       - uses: actions/setup-node@v7
@@ -31,12 +36,36 @@ jobs:
           node-version: "24"
           registry-url: https://registry.npmjs.org
 
+      - run: bun install --frozen-lockfile
+
+      - name: Next version
+        id: next
+        run: bun scripts/next-version.ts >> "$GITHUB_OUTPUT"
+
+      - name: Set version + rebuild bundle
+        if: steps.next.outputs.version
+        env:
+          VERSION: ${{ steps.next.outputs.version }}
+        run: |
+          npm version "$VERSION" --no-git-tag-version
+          bun run bundle
+          test "$(node dist/pk.js --version)" = "$VERSION"
+
+      # tag first: if publishing fails, the next run moves past this version instead of colliding
+      - name: Tag
+        if: steps.next.outputs.version
+        run: |
+          git tag "v${{ steps.next.outputs.version }}"
+          git push origin "v${{ steps.next.outputs.version }}"
+
       - name: Publish to npm
+        if: steps.next.outputs.version
         run: npm publish
 
       - name: GitHub Release
+        if: steps.next.outputs.version
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           npm pack
-          gh release create "$GITHUB_REF_NAME" --generate-notes dist/pk.js ./*.tgz
+          gh release create "v${{ steps.next.outputs.version }}" --generate-notes dist/pk.js ./*.tgz

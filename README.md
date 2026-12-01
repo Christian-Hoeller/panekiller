@@ -254,7 +254,7 @@ Hooks for tests and demos:
 
 **Demos:** `bun run demos` re-records `assets/demo-*.gif` from `assets/tapes/*.tape` (needs `vhs`, `ffmpeg`, `tmux`, `nvim`, JetBrainsMono Nerd Font; `gifsicle` optional). The tapes use `demo/`: fake projects, fake dev servers and their own tmux server and config.
 
-**Release:** bump `version` in `package.json`, commit, `git tag v0.x.y && git push --tags`. The release workflow runs the full CI, then publishes to npm (trusted publishing, no token) and creates the GitHub Release with `dist/pk.js` and the tarball.
+**Release:** automatic. Every push to `main` that passes CI is tagged and published, versioned from conventional commits since the last tag (`feat` → minor, `!`/`BREAKING CHANGE` → major, else patch). Pushes that don't change the npm package (tests, CI, docs other than the README) are skipped. The release workflow publishes to npm (trusted publishing, no token) and creates the GitHub Release with `dist/pk.js` and the tarball.
 
 ## License
 
