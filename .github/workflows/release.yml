@@ -51,16 +51,16 @@ jobs:
           bun run bundle
           test "$(node dist/pk.js --version)" = "$VERSION"
 
-      # tag first: if publishing fails, the next run moves past this version instead of colliding
+      - name: Publish to npm
+        if: steps.next.outputs.version
+        run: npm publish
+
+      # tag after publishing: a failed publish leaves no tag, so the run can simply be re-run
       - name: Tag
         if: steps.next.outputs.version
         run: |
           git tag "v${{ steps.next.outputs.version }}"
           git push origin "v${{ steps.next.outputs.version }}"
-
-      - name: Publish to npm
-        if: steps.next.outputs.version
-        run: npm publish
 
       - name: GitHub Release
         if: steps.next.outputs.version
