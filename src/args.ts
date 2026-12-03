@@ -100,7 +100,8 @@ export function parseArgs(argv: readonly string[]): Command {
 export const HELP = `pk (panekiller): one command per project, panes set up.
 
 Usage:
-  pk                         open the project whose root contains $PWD
+  pk                         open $PWD's project: nearest .panekiller file, else
+                             the config project whose root contains $PWD
   pk <project> [layout]      open a project (default or given layout)
   pk ls                      list projects, layouts and running sessions
   pk edit                    open the config in $EDITOR, validate after
@@ -118,4 +119,5 @@ Flags (open):
   -v, --version              show the version
 
 Config: $PK_CONFIG or \${XDG_CONFIG_HOME:-~/.config}/panekiller/config.json
+Project file: .panekiller in the project (or a parent dir), used without a config entry
 `;

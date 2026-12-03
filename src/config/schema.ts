@@ -63,51 +63,75 @@ export const layoutSchema = z.strictObject({
   editor: baseFields.editor,
 });
 
-export const projectSchema = z
-  .strictObject({
-    ...baseFields,
-    layouts: z.union([layoutSchema, z.array(layoutSchema).min(1)]),
-    default: id.optional().describe('Required when layouts is an array: the layout used without an argument'),
-  })
-  .superRefine((p, ctx) => {
-    if (!Array.isArray(p.layouts)) {
-      if (p.default !== undefined) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['default'],
-          message: 'not allowed when layouts is a single object',
-        });
-      }
-      return;
-    }
-    const seen = new Set<string>();
-    p.layouts.forEach((l, i) => {
-      if (l.id === undefined) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['layouts', i, 'id'],
-          message: 'required when layouts is an array',
-        });
-      } else if (seen.has(l.id)) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['layouts', i, 'id'],
-          message: `duplicate layout id "${l.id}"`,
-        });
-      } else {
-        seen.add(l.id);
-      }
-    });
-    if (p.default === undefined) {
-      ctx.addIssue({ code: 'custom', path: ['default'], message: 'required when layouts is an array' });
-    } else if (!seen.has(p.default)) {
+const projectFields = {
+  ...baseFields,
+  layouts: z.union([layoutSchema, z.array(layoutSchema).min(1)]),
+  default: id.optional().describe('Required when layouts is an array: the layout used without an argument'),
+};
+
+/** Shared rules for `layouts` + `default`, used by config projects and `.panekiller` files. */
+function checkLayouts(
+  p: {
+    layouts: z.output<typeof layoutSchema> | z.output<typeof layoutSchema>[];
+    default?: string | undefined;
+  },
+  ctx: z.RefinementCtx,
+): void {
+  if (!Array.isArray(p.layouts)) {
+    if (p.default !== undefined) {
       ctx.addIssue({
         code: 'custom',
         path: ['default'],
-        message: `unknown layout "${p.default}" (layouts: ${[...seen].join(', ')})`,
+        message: 'not allowed when layouts is a single object',
       });
     }
+    return;
+  }
+  const seen = new Set<string>();
+  p.layouts.forEach((l, i) => {
+    if (l.id === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['layouts', i, 'id'],
+        message: 'required when layouts is an array',
+      });
+    } else if (seen.has(l.id)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['layouts', i, 'id'],
+        message: `duplicate layout id "${l.id}"`,
+      });
+    } else {
+      seen.add(l.id);
+    }
   });
+  if (p.default === undefined) {
+    ctx.addIssue({ code: 'custom', path: ['default'], message: 'required when layouts is an array' });
+  } else if (!seen.has(p.default)) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['default'],
+      message: `unknown layout "${p.default}" (layouts: ${[...seen].join(', ')})`,
+    });
+  }
+}
+
+export const projectSchema = z.strictObject(projectFields).superRefine(checkLayouts);
+
+/**
+ * A project-local `.panekiller` file: one project, no id key needed and `root` defaults to the
+ * file's directory. Lets a repo ship its own layout for people who have no config entry for it.
+ */
+export const localProjectSchema = z
+  .strictObject({
+    $schema: z.string().optional(),
+    id: id.optional().describe('Session name; defaults to the directory name'),
+    ...projectFields,
+    root: baseFields.root
+      .optional()
+      .describe('Defaults to the directory holding this file. Relative paths resolve against it'),
+  })
+  .superRefine(checkLayouts);
 
 export const configSchema = z
   .strictObject({

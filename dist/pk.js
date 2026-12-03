@@ -238,7 +238,8 @@ function parseArgs(argv) {
 var HELP = `pk (panekiller): one command per project, panes set up.
 
 Usage:
-  pk                         open the project whose root contains $PWD
+  pk                         open $PWD's project: nearest .panekiller file, else
+                             the config project whose root contains $PWD
   pk <project> [layout]      open a project (default or given layout)
   pk ls                      list projects, layouts and running sessions
   pk edit                    open the config in $EDITOR, validate after
@@ -256,6 +257,7 @@ Flags (open):
   -v, --version              show the version
 
 Config: $PK_CONFIG or \${XDG_CONFIG_HOME:-~/.config}/panekiller/config.json
+Project file: .panekiller in the project (or a parent dir), used without a config entry
 `;
 
 // src/commands/add.ts
@@ -19739,11 +19741,12 @@ var ID_PATTERN = /^[a-z0-9][a-z0-9-_]*$/, RESERVED_IDS = ["ls", "edit", "kill", 
   root: baseFields.root.optional(),
   env: baseFields.env,
   editor: baseFields.editor
-}), projectSchema = exports_external.strictObject({
+}), projectFields = {
   ...baseFields,
   layouts: exports_external.union([layoutSchema, exports_external.array(layoutSchema).min(1)]),
   default: id.optional().describe("Required when layouts is an array: the layout used without an argument")
-}).superRefine((p2, ctx) => {
+};
+function checkLayouts(p2, ctx) {
   if (!Array.isArray(p2.layouts)) {
     if (p2.default !== void 0)
       ctx.addIssue({
@@ -19777,7 +19780,13 @@ var ID_PATTERN = /^[a-z0-9][a-z0-9-_]*$/, RESERVED_IDS = ["ls", "edit", "kill", 
       path: ["default"],
       message: `unknown layout "${p2.default}" (layouts: ${[...seen].join(", ")})`
     });
-}), configSchema = exports_external.strictObject({
+}
+var projectSchema = exports_external.strictObject(projectFields).superRefine(checkLayouts), localProjectSchema = exports_external.strictObject({
+  $schema: exports_external.string().optional(),
+  id: id.optional().describe("Session name; defaults to the directory name"),
+  ...projectFields,
+  root: baseFields.root.optional().describe("Defaults to the directory holding this file. Relative paths resolve against it")
+}).superRefine(checkLayouts), configSchema = exports_external.strictObject({
   $schema: exports_external.string().optional(),
   settings: settingsSchema.prefault({}),
   projects: exports_external.record(exports_external.string(), projectSchema).default({})
@@ -20241,8 +20250,55 @@ function editCommand(ctx) {
   return ctx.out("✓ config valid"), 0;
 }
 
-// src/commands/kill.ts
-import { dirname as dirname4 } from "node:path";
+// src/config/local.ts
+import { readFileSync as readFileSync4, statSync as statSync2 } from "node:fs";
+import { basename as basename2, dirname as dirname3, join as join4, resolve as resolvePath2 } from "node:path";
+var LOCAL_FILE = ".panekiller", isFile = (p2) => {
+  try {
+    return statSync2(p2).isFile();
+  } catch {
+    return !1;
+  }
+};
+function findLocalFile(cwd, fileExists = isFile) {
+  let dir = resolvePath2(cwd);
+  for (;; ) {
+    let candidate = join4(dir, LOCAL_FILE);
+    if (fileExists(candidate))
+      return candidate;
+    let parent = dirname3(dir);
+    if (parent === dir)
+      return;
+    dir = parent;
+  }
+}
+function idFromDir(dir) {
+  let id2 = basename2(dir).toLowerCase().replace(/[^a-z0-9-_]+/g, "-").replace(/^[-_]+|-+$/g, "");
+  return ID_PATTERN.test(id2) ? id2 : "project";
+}
+function loadLocalProject(path, read = (p2) => readFileSync4(p2, "utf8")) {
+  let r2 = localProjectSchema.safeParse(parseJsonc(read(path), path));
+  if (!r2.success)
+    throw new PkError(`Invalid project file (${path}):
+  ${formatIssues(r2.error).join(`
+  `)}`);
+  let { $schema: _s, id: id2, root, ...rest } = r2.data, dir = dirname3(path);
+  return { id: id2 ?? idFromDir(dir), project: { ...rest, root: root ?? "." }, path, dir };
+}
+function loadWorkspace(ctx, project, findByCwd) {
+  let localPath = findLocalFile(ctx.cwd), local = localPath ? loadLocalProject(localPath) : void 0;
+  if (local && (project === void 0 || project === local.id)) {
+    let { config: config3 } = loadConfig({ env: ctx.env, home: ctx.home, readOnly: !0 });
+    return {
+      config: { ...config3, projects: { [local.id]: local.project } },
+      base: local.dir,
+      projectId: local.id,
+      local
+    };
+  }
+  let { config: config2, path } = loadConfig({ env: ctx.env, home: ctx.home, notice: ctx.err }), base = dirname3(path), projectId = project ?? findByCwd(config2, base);
+  return { config: config2, base, ...projectId !== void 0 && { projectId } };
+}
 
 // src/tmux/session.ts
 var exact = (session) => `=${session}`, exactTarget = (session) => `=${session}:`, LAYOUT_OPTION = "@pk_layout";
@@ -20280,9 +20336,6 @@ function enterSession(tmux, session, insideTmux) {
   else
     tmux.interactive(["attach-session", "-t", exact(session)]);
 }
-
-// src/commands/open.ts
-import { dirname as dirname3 } from "node:path";
 
 // src/layout/plan.ts
 function planLayout(n2, settings2) {
@@ -20436,10 +20489,10 @@ function projectRoots(config2, home, base = "/") {
   return Object.fromEntries(Object.entries(config2.projects).map(([id2, p2]) => [id2, resolvePath(p2.root, base, home)]));
 }
 async function openCommand(ctx, args) {
-  let { config: config2, path } = loadConfig({ env: ctx.env, home: ctx.home, notice: ctx.err }), base = dirname3(path), projectId = args.project ?? findProjectByCwd(ctx.cwd, projectRoots(config2, ctx.home, base));
+  let { config: config2, base, projectId } = loadWorkspace(ctx, args.project, (c2, b2) => findProjectByCwd(ctx.cwd, projectRoots(c2, ctx.home, b2)));
   if (!projectId)
     return ctx.out(formatLs(config2, /* @__PURE__ */ new Map)), ctx.err(`
-No project contains ${ctx.cwd}. Run \`pk add\` to register this directory.`), 1;
+No project contains ${ctx.cwd}. Run \`pk add\` to register this directory or add a .panekiller file.`), 1;
   let ws = resolve2(config2, projectId, args.layout, { home: ctx.home, exists: ctx.exists, base }), tmux = ctx.tmux({ dryRun: args.flags.dryRun }), inside = Boolean(ctx.env.TMUX), exists = sessionExists(tmux, ws.session), action = decide(exists, args.flags, ctx.isTTY && !args.flags.dryRun);
   if (action === "error" && args.flags.dryRun)
     action = "attach";
@@ -20466,7 +20519,7 @@ No project contains ${ctx.cwd}. Run \`pk add\` to register this directory.`), 1;
 
 // src/commands/kill.ts
 function killCommand(ctx, project) {
-  let { config: config2, path } = loadConfig({ env: ctx.env, home: ctx.home, notice: ctx.err }), id2 = project ?? findProjectByCwd(ctx.cwd, projectRoots(config2, ctx.home, dirname4(path)));
+  let { config: config2, projectId: id2 } = loadWorkspace(ctx, project, (c2, b2) => findProjectByCwd(ctx.cwd, projectRoots(c2, ctx.home, b2)));
   if (!id2)
     throw new PkError(`No project contains ${ctx.cwd}. Usage: pk kill <project>`);
   let tmux = ctx.tmux({ dryRun: !1 }), session = sessionName(id2);

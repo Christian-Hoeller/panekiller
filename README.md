@@ -134,6 +134,29 @@ Errors point at the spot: `projects.clipboard.layouts[1].id: required when layou
 
 **Editor autocomplete:** the config references `./schema.json`, which `pk` keeps up to date next to it. Neovim's `jsonls`, VS Code and friends pick it up offline.
 
+## Project file (`.panekiller`)
+
+A repo can ship its own layout so people get a working `pk` without touching their config. Put a `.panekiller` file in the project root:
+
+```jsonc
+// .panekiller (JSONC, same fields as a project in the config)
+{
+  "default": "dev",
+  "layouts": [
+    { "id": "dev", "panes": ["bun run dev", { "cmd": "bun run dev", "cwd": "apps/web" }] },
+    { "id": "api", "panes": [{ "cmd": "bun run dev", "cwd": "apps/api" }] }
+  ]
+}
+```
+
+Run plain `pk` anywhere inside the project: the nearest `.panekiller` in `$PWD` or a parent wins over the config, even if a config project also contains that directory. Nothing is written to your config (not even the starter file); your `settings` still apply when you have one. `pk kill` without a name uses it too.
+
+| Field | Notes |
+|---|---|
+| `id` | optional. Session name, defaults to the directory name (lowercased, other characters become `-`). `pk <id>` from inside the project also picks the file |
+| `root` | optional. Defaults to the file's directory; relative paths resolve against it |
+| `layouts`, `default`, `env`, `editor` | as for config projects |
+
 ## Layouts
 
 Panes are laid out automatically from their count. Geometry is global (`settings.layout`), never per project. With `maxColumns: 2, extraPane: "left"`:
@@ -160,7 +183,7 @@ Each pane runs your normal interactive shell; `pk` types the command into it. Th
 
 | Command | |
 |---|---|
-| `pk` | open the project whose root contains `$PWD` (deepest match) |
+| `pk` | open the project for `$PWD`: the nearest [`.panekiller`](#project-file-panekiller) file, else the config project whose root contains it (deepest match) |
 | `pk <project> [layout]` | open a project with its default or the given layout |
 | `pk ls` | projects, layouts (`*` = default) and running sessions |
 | `pk edit` | open the config in `$EDITOR` (fallback `nvim`), validate when it closes |

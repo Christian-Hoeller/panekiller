@@ -1,6 +1,5 @@
-import { dirname } from 'node:path';
 import type { OpenFlags } from '../args';
-import { loadConfig } from '../config/load';
+import { loadWorkspace } from '../config/local';
 import { resolve } from '../config/resolve';
 import type { Config } from '../config/schema';
 import type { Context } from '../context';
@@ -20,12 +19,14 @@ export function projectRoots(config: Config, home: string, base = '/'): Record<s
 export type OpenArgs = { project?: string; layout?: string; flags: OpenFlags };
 
 export async function openCommand(ctx: Context, args: OpenArgs): Promise<number> {
-  const { config, path } = loadConfig({ env: ctx.env, home: ctx.home, notice: ctx.err });
-  const base = dirname(path);
-  const projectId = args.project ?? findProjectByCwd(ctx.cwd, projectRoots(config, ctx.home, base));
+  const { config, base, projectId } = loadWorkspace(ctx, args.project, (c, b) =>
+    findProjectByCwd(ctx.cwd, projectRoots(c, ctx.home, b)),
+  );
   if (!projectId) {
     ctx.out(formatLs(config, new Map()));
-    ctx.err(`\nNo project contains ${ctx.cwd}. Run \`pk add\` to register this directory.`);
+    ctx.err(
+      `\nNo project contains ${ctx.cwd}. Run \`pk add\` to register this directory or add a .panekiller file.`,
+    );
     return 1;
   }
   const ws = resolve(config, projectId, args.layout, { home: ctx.home, exists: ctx.exists, base });
