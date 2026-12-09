@@ -2,6 +2,7 @@ import { version } from '../package.json' with { type: 'json' };
 import { HELP, parseArgs } from './args';
 import { addCommand } from './commands/add';
 import { completionCandidates, formatCandidates, ZSH_SCRIPT } from './commands/completions';
+import { configCommand } from './commands/config';
 import { editCommand } from './commands/edit';
 import { killCommand } from './commands/kill';
 import { lsCommand } from './commands/ls';
@@ -43,8 +44,10 @@ export async function main(argv: string[], ctx: Context): Promise<number> {
         return complete(ctx, cmd.words);
       case 'ls':
         return lsCommand(ctx);
+      case 'config':
+        return configCommand(ctx);
       case 'edit':
-        return editCommand(ctx);
+        return await editCommand(ctx, cmd.project);
       case 'kill':
         return killCommand(ctx, cmd.project);
       case 'add':

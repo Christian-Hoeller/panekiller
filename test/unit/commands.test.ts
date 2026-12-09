@@ -2,7 +2,7 @@ import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkConfigFile, editorCommand } from '../../src/commands/edit';
+import { checkConfigFile, editorCommand } from '../../src/commands/config';
 import { formatLs } from '../../src/commands/ls';
 import { configSchema } from '../../src/config/schema';
 import { main, VERSION } from '../../src/main';
@@ -262,7 +262,7 @@ describe('switch', () => {
   });
 });
 
-describe('edit', () => {
+describe('config', () => {
   test('editorCommand', () => {
     expect(editorCommand({})).toEqual(['nvim']);
     expect(editorCommand({ EDITOR: 'code -w' })).toEqual(['code', '-w']);
@@ -280,7 +280,7 @@ describe('edit', () => {
     writeFileSync(editor, '#!/bin/sh\necho "$@" > "$(dirname "$0")/edited"\n');
     chmodSync(editor, 0o755);
     const ok = ctx({ env: { PK_CONFIG: configFile, EDITOR: editor } });
-    expect(await main(['edit'], ok)).toBe(0);
+    expect(await main(['config'], ok)).toBe(0);
     expect(ok.stdout).toEqual(['✓ config valid']);
     expect(readFileSync(join(tmp, 'edited'), 'utf8').trim()).toBe(configFile);
 
@@ -288,13 +288,13 @@ describe('edit', () => {
     writeFileSync(breaker, '#!/bin/sh\necho "{ nope" > "$1"\n');
     chmodSync(breaker, 0o755);
     const bad = ctx({ env: { PK_CONFIG: configFile, EDITOR: breaker } });
-    expect(await main(['edit'], bad)).toBe(1);
+    expect(await main(['config'], bad)).toBe(1);
     expect(bad.stderr[0]).toContain('Invalid JSON');
     // invalid config before editing still opens the editor
-    expect(await main(['edit'], ctx({ env: { PK_CONFIG: configFile, EDITOR: editor } }))).toBe(1);
+    expect(await main(['config'], ctx({ env: { PK_CONFIG: configFile, EDITOR: editor } }))).toBe(1);
 
     const missing = ctx({ env: { PK_CONFIG: configFile, EDITOR: join(tmp, 'no-such-editor') } });
-    expect(await main(['edit'], missing)).toBe(1);
+    expect(await main(['config'], missing)).toBe(1);
     expect(missing.stderr[0]).toContain('Could not start editor');
   });
 });

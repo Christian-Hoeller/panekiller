@@ -91,6 +91,7 @@
         "not": {
           "enum": [
             "ls",
+            "config",
             "edit",
             "kill",
             "add",

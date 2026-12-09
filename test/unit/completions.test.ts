@@ -24,6 +24,7 @@ test('word 1: projects + subcommands', () => {
     'nms',
     'clipboard',
     'ls',
+    'config',
     'edit',
     'kill',
     'add',
@@ -32,6 +33,10 @@ test('word 1: projects + subcommands', () => {
     'help',
   ]);
   expect(values([])).toEqual(values(['']));
+});
+
+test('word 2 after edit: projects', () => {
+  expect(values(['edit', ''])).toEqual(['nms', 'clipboard']);
 });
 
 test('word 2 after a project: its layouts', () => {

@@ -48,7 +48,7 @@ pk add   # pick the scripts that should get a pane
 pk       # open it
 ```
 
-Or by hand: `pk edit` and add
+Change the panes later with `pk edit`. Or by hand: `pk config` and add
 
 ```jsonc
 "projects": {
@@ -128,7 +128,7 @@ Location: `$PK_CONFIG`, else `${XDG_CONFIG_HOME:-~/.config}/panekiller/config.js
 | `name` | string | pane title when `paneTitles` is on |
 | `env` | `{ [key]: string }` | merged over project/layout env |
 
-Merge order: `settings` ← project ← layout ← pane. Objects merge, arrays replace. Project ids can't be `ls`, `edit`, `kill`, `add`, `switch`, `completions` or `help` (`switch` is new: rename a project called that before upgrading).
+Merge order: `settings` ← project ← layout ← pane. Objects merge, arrays replace. Project ids can't be `ls`, `config`, `edit`, `kill`, `add`, `switch`, `completions` or `help` (`switch` and `config` are new: rename a project called that before upgrading).
 
 Errors point at the spot: `projects.clipboard.layouts[1].id: required when layouts is an array`.
 
@@ -149,7 +149,7 @@ A repo can ship its own layout so people get a working `pk` without touching the
 }
 ```
 
-Run plain `pk` anywhere inside the project: the nearest `.panekiller` in `$PWD` or a parent wins over the config, even if a config project also contains that directory. Nothing is written to your config (not even the starter file); your `settings` still apply when you have one. `pk kill` without a name uses it too.
+Run plain `pk` anywhere inside the project: the nearest `.panekiller` in `$PWD` or a parent wins over the config, even if a config project also contains that directory. Nothing is written to your config (not even the starter file); your `settings` still apply when you have one. `pk kill` without a name uses it too, and `pk edit` changes the file's panes instead of your config.
 
 | Field | Notes |
 |---|---|
@@ -186,9 +186,10 @@ Each pane runs your normal interactive shell; `pk` types the command into it. Th
 | `pk` | open the project for `$PWD`: the nearest [`.panekiller`](#project-file-panekiller) file, else the config project whose root contains it (deepest match) |
 | `pk <project> [layout]` | open a project with its default or the given layout |
 | `pk ls` | projects, layouts (`*` = default) and running sessions |
-| `pk edit` | open the config in `$EDITOR` (fallback `nvim`), validate when it closes |
-| `pk kill [project]` | kill the project's session (default: project of `$PWD`) |
+| `pk config` | open the config in `$EDITOR` (fallback `nvim`), validate when it closes |
 | `pk add` | add `$PWD` as a project, picking scripts from `package.json` and workspaces (`dev*` preselected) |
+| `pk edit [project]` | the `pk add` dialog for an existing project (default: project of `$PWD`), current panes preselected; only the panes change, the rest of the entry stays |
+| `pk kill [project]` | kill the project's session (default: project of `$PWD`) |
 | `pk switch [name]` | pick a running tmux session or a configured project and jump to it |
 | `pk completions zsh` | print the zsh completion script |
 

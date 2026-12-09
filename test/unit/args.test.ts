@@ -58,7 +58,12 @@ describe('parseArgs', () => {
 
   test('subcommands and reserved words', () => {
     expect(parseArgs(['ls'])).toEqual({ kind: 'ls' });
+    expect(parseArgs(['config'])).toEqual({ kind: 'config' });
     expect(parseArgs(['edit'])).toEqual({ kind: 'edit' });
+    expect(parseArgs(['edit', 'nms'])).toEqual({ kind: 'edit', project: 'nms' });
+    expect(err(['edit', 'a', 'b'])).toBe('pk edit takes at most one project.');
+    expect(err(['edit', '--x'])).toStartWith('Unknown flag --x.');
+    expect(err(['config', 'x'])).toBe('pk config takes no arguments (got: x).');
     expect(parseArgs(['add'])).toEqual({ kind: 'add' });
     expect(parseArgs(['help'])).toEqual({ kind: 'help' });
     expect(parseArgs(['kill'])).toEqual({ kind: 'kill' });

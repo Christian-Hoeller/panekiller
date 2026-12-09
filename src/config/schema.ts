@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 export const ID_PATTERN = /^[a-z0-9][a-z0-9-_]*$/;
-export const RESERVED_IDS = ['ls', 'edit', 'kill', 'add', 'switch', 'completions', 'help'] as const;
+export const RESERVED_IDS = ['ls', 'config', 'edit', 'kill', 'add', 'switch', 'completions', 'help'] as const;
 
 const id = z.string().regex(ID_PATTERN, 'must match ^[a-z0-9][a-z0-9-_]*$ (lowercase, digits, - and _)');
 const env = z.record(z.string(), z.string());

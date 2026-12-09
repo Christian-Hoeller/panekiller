@@ -157,7 +157,7 @@ function unknownMessage(kind, input, candidates, where = "") {
 }
 
 // src/args.ts
-var SUBCOMMANDS = ["ls", "edit", "kill", "add", "switch", "completions", "help"], OPEN_FLAGS = ["--fresh", "--attach", "--dry-run", "--detached", "-d"], GLOBAL_FLAGS = ["--help", "-h", "--version", "-v"];
+var SUBCOMMANDS = ["ls", "config", "edit", "kill", "add", "switch", "completions", "help"], OPEN_FLAGS = ["--fresh", "--attach", "--dry-run", "--detached", "-d"], GLOBAL_FLAGS = ["--help", "-h", "--version", "-v"];
 function unknownFlag(flag, valid) {
   let guess = closest(flag, valid);
   return new PkError(`Unknown flag ${flag}.${guess ? ` Did you mean ${guess}?` : ""} See pk --help.`);
@@ -178,9 +178,17 @@ function parseArgs(argv) {
     case "help":
       return { kind: "help" };
     case "ls":
-    case "edit":
+    case "config":
     case "add":
       return noArgs(first, rest), { kind: first };
+    case "edit": {
+      let flag = rest.find((a) => a.startsWith("-"));
+      if (flag)
+        throw unknownFlag(flag, GLOBAL_FLAGS);
+      if (rest.length > 1)
+        throw new PkError("pk edit takes at most one project.");
+      return rest[0] === void 0 ? { kind: "edit" } : { kind: "edit", project: rest[0] };
+    }
     case "kill": {
       let flag = rest.find((a) => a.startsWith("-"));
       if (flag)
@@ -242,9 +250,10 @@ Usage:
                              the config project whose root contains $PWD
   pk <project> [layout]      open a project (default or given layout)
   pk ls                      list projects, layouts and running sessions
-  pk edit                    open the config in $EDITOR, validate after
-  pk kill [project]          kill the project's session (default: project of $PWD)
+  pk config                  open the config in $EDITOR, validate after
   pk add                     add $PWD as a project (interactive)
+  pk edit [project]          change a project's panes (interactive, default: project of $PWD)
+  pk kill [project]          kill the project's session (default: project of $PWD)
   pk switch [name]           pick a tmux session or project and jump to it
   pk completions zsh         print the zsh completion script
 
@@ -19705,7 +19714,7 @@ function date4(params) {
   return _coercedDate(ZodDate, params);
 }
 // src/config/schema.ts
-var ID_PATTERN = /^[a-z0-9][a-z0-9-_]*$/, RESERVED_IDS = ["ls", "edit", "kill", "add", "switch", "completions", "help"], id = exports_external.string().regex(ID_PATTERN, "must match ^[a-z0-9][a-z0-9-_]*$ (lowercase, digits, - and _)"), env = exports_external.record(exports_external.string(), exports_external.string()), editorSchema = exports_external.strictObject({
+var ID_PATTERN = /^[a-z0-9][a-z0-9-_]*$/, RESERVED_IDS = ["ls", "config", "edit", "kill", "add", "switch", "completions", "help"], id = exports_external.string().regex(ID_PATTERN, "must match ^[a-z0-9][a-z0-9-_]*$ (lowercase, digits, - and _)"), env = exports_external.record(exports_external.string(), exports_external.string()), editorSchema = exports_external.strictObject({
   enabled: exports_external.boolean().default(!0).describe("Append an editor window to every session"),
   windowName: exports_external.string().min(1).default("editor"),
   cmd: exports_external.string().default("nvim .").describe("Typed into the editor window")
@@ -19846,7 +19855,7 @@ var STARTER_CONFIG = `// panekiller (pk) config. JSONC: comments and trailing co
 // One layout: "layouts": { "panes": [...] }
 // Several:    "layouts": [{ "id": "dev", "panes": [...] }, ...] plus "default": "dev"
 //
-// Run \`pk add\` inside a project to scaffold an entry, \`pk edit\` to edit this file.
+// Run \`pk add\` inside a project to scaffold an entry, \`pk edit\` to change one, \`pk config\` to edit this file.
 // Full reference: https://github.com/Christian-Hoeller/panekiller#config
 {
   "$schema": "./schema.json",
@@ -19999,22 +20008,25 @@ function detectScripts(root) {
 function paneEntry(c2) {
   return { name: c2.name, cmd: c2.cmd, ...c2.dir && { cwd: c2.dir } };
 }
+var orShell = (panes) => panes.length ? panes : [{ name: "shell" }];
 function buildEntry(root, layouts) {
-  let fix = (panes) => panes.length ? panes : [{ name: "shell" }];
   if (layouts.length <= 1)
-    return { root, layouts: { panes: fix(layouts[0]?.panes ?? []) } };
+    return { root, layouts: { panes: orShell(layouts[0]?.panes ?? []) } };
   return {
     root,
     default: layouts[0]?.id,
-    layouts: layouts.map((l) => ({ id: l.id, panes: fix(l.panes) }))
+    layouts: layouts.map((l) => ({ id: l.id, panes: orShell(l.panes) }))
   };
 }
-function insertProject(text2, id2, entry) {
-  let edits = modify(text2, ["projects", id2], entry, {
+function setAt(text2, path, value) {
+  let edits = modify(text2, path, value, {
     formattingOptions: { insertSpaces: !0, tabSize: 2, eol: `
 ` }
   });
   return applyEdits(text2, edits);
+}
+function insertProject(text2, id2, entry) {
+  return setAt(text2, ["projects", id2], entry);
 }
 function rootFor(dir, configDir, home) {
   return isInside(dir, configDir) && dir !== configDir ? relative(configDir, dir) : tildify(dir, home);
@@ -20031,21 +20043,47 @@ function validateId(id2, existing) {
     return `"${id2}" already exists.`;
   return;
 }
-async function pickPanes(candidates, root, message) {
-  if (!candidates.length) {
+var paneLabel = (pane) => typeof pane === "string" ? pane : pane.cmd ?? "shell";
+async function pickPanes(candidates, root, message, existing = []) {
+  if (!candidates.length && !existing.length) {
     let cmd = cancelled(await text({ message: `${message} (no scripts found; empty = plain shell)` }));
     return cmd?.trim() ? [cmd.trim()] : [];
   }
-  return cancelled(await multiselect({
+  let extra = existing.filter((e) => e.match === void 0), initialValues = existing.length ? [
+    ...existing.flatMap((e) => e.match === void 0 ? [] : [e.match]),
+    ...extra.map((_2, i2) => candidates.length + i2)
+  ] : candidates.flatMap((c2, i2) => isDevScript(c2.script) ? [i2] : []), picked = new Set(cancelled(await multiselect({
     message,
     required: !1,
-    initialValues: candidates.flatMap((c2, i2) => isDevScript(c2.script) ? [i2] : []),
-    options: candidates.map((c2, i2) => ({
-      value: i2,
-      label: c2.cmd,
-      hint: c2.dir ? relative(root, join3(root, c2.dir)) : "root"
-    }))
-  })).map((i2) => paneEntry(candidates[i2]));
+    initialValues: [...new Set(initialValues)],
+    options: [
+      ...candidates.map((c2, i2) => ({
+        value: i2,
+        label: c2.cmd,
+        hint: c2.dir ? relative(root, join3(root, c2.dir)) : "root"
+      })),
+      ...extra.map((e, i2) => ({
+        value: candidates.length + i2,
+        label: paneLabel(e.pane),
+        hint: "from config"
+      }))
+    ]
+  }))), kept = existing.filter((e) => picked.has(e.match ?? candidates.length + extra.indexOf(e))), added = candidates.flatMap((c2, i2) => picked.has(i2) && !existing.some((e) => e.match === i2) ? [paneEntry(c2)] : []);
+  return [...kept.map((e) => e.pane), ...added];
+}
+async function addLayouts(layouts, candidates, root, named = !1) {
+  while (cancelled(await confirm({ message: "Add another layout?", initialValue: !1 }))) {
+    let first = layouts[0];
+    if (layouts.length === 1 && first && !named)
+      first.id = cancelled(await text({
+        message: "Id of the first layout",
+        initialValue: first.id,
+        validate: (v) => validateId(v ?? "", [])
+      }));
+    named = !0;
+    let taken = layouts.map((l) => l.id), lid = cancelled(await text({ message: "Layout id", validate: (v) => validateId(v ?? "", taken) }));
+    layouts.push({ id: lid, panes: await pickPanes(candidates, root, `Panes for "${lid}"`) });
+  }
 }
 async function addCommand(ctx) {
   let { config: config2, path, text: text2 } = loadConfig({ env: ctx.env, home: ctx.home, notice: ctx.err }), existing = Object.keys(config2.projects), candidates = detectScripts(ctx.cwd);
@@ -20054,20 +20092,10 @@ async function addCommand(ctx) {
     message: "Project id",
     initialValue: suggestId(ctx.cwd),
     validate: (v) => validateId(v ?? "", existing)
-  })), first = await pickPanes(candidates, ctx.cwd, "Panes (space to toggle)"), layouts = [{ id: "dev", panes: first }];
-  while (cancelled(await confirm({ message: "Add another layout?", initialValue: !1 }))) {
-    if (layouts.length === 1)
-      layouts[0] = {
-        id: cancelled(await text({
-          message: "Id of the first layout",
-          initialValue: "dev",
-          validate: (v) => validateId(v ?? "", [])
-        })),
-        panes: first
-      };
-    let taken = layouts.map((l) => l.id), lid = cancelled(await text({ message: "Layout id", validate: (v) => validateId(v ?? "", taken) }));
-    layouts.push({ id: lid, panes: await pickPanes(candidates, ctx.cwd, `Panes for "${lid}"`) });
-  }
+  })), layouts = [
+    { id: "dev", panes: await pickPanes(candidates, ctx.cwd, "Panes (space to toggle)") }
+  ];
+  await addLayouts(layouts, candidates, ctx.cwd);
   let entry = buildEntry(rootFor(ctx.cwd, dirname2(path), ctx.home), layouts);
   return writeFileSync2(path, insertProject(text2, id2, entry)), note(JSON.stringify({ [id2]: entry }, null, 2), `Added to ${tildify(path, ctx.home)}`), outro(`Run it: pk ${id2}`), 0;
 }
@@ -20142,7 +20170,8 @@ function resolve2(config2, projectId, layoutId, opts) {
 // src/commands/completions.ts
 var SUBCOMMAND_HELP = {
   ls: "list projects and running sessions",
-  edit: "edit the config",
+  config: "open the config in $EDITOR",
+  edit: "change a project's panes",
   kill: "kill a project session",
   add: "add the current directory as a project",
   switch: "pick a session and jump to it",
@@ -20173,6 +20202,8 @@ function completionCandidates(config2, words, running) {
     ];
   if (before.length !== 1 || first === void 0)
     return [];
+  if (first === "edit")
+    return projectCandidates(config2);
   if (first === "kill") {
     let live = running(), ids = Object.keys(config2.projects), up = ids.filter((id2) => live.has(sessionName(id2)));
     return [
@@ -20216,7 +20247,7 @@ fi
 compdef _pk pk
 `;
 
-// src/commands/edit.ts
+// src/commands/config.ts
 import { spawnSync as spawnSync2 } from "node:child_process";
 import { readFileSync as readFileSync3 } from "node:fs";
 function editorCommand(env2) {
@@ -20232,7 +20263,7 @@ function checkConfigFile(path) {
     throw e;
   }
 }
-function editCommand(ctx) {
+function configCommand(ctx) {
   let path = configPath(ctx.env, ctx.home);
   try {
     loadConfig({ env: ctx.env, home: ctx.home, notice: ctx.err });
@@ -20249,6 +20280,9 @@ function editCommand(ctx) {
 `)), 1;
   return ctx.out("✓ config valid"), 0;
 }
+
+// src/commands/edit.ts
+import { readFileSync as readFileSync5, writeFileSync as writeFileSync3 } from "node:fs";
 
 // src/config/local.ts
 import { readFileSync as readFileSync4, statSync as statSync2 } from "node:fs";
@@ -20300,6 +20334,21 @@ function loadWorkspace(ctx, project, findByCwd) {
   return { config: config2, base, ...projectId !== void 0 && { projectId } };
 }
 
+// src/layout/plan.ts
+function planLayout(n2, settings2) {
+  if (n2 < 1)
+    return [];
+  let cols = Math.min(Math.max(1, settings2.maxColumns), n2), base = Math.floor(n2 / cols), extra = n2 % cols, columns = [], next = 0;
+  for (let c2 = 0;c2 < cols; c2++) {
+    let getsExtra = settings2.extraPane === "left" ? c2 < extra : c2 >= cols - extra, count = base + (getsExtra ? 1 : 0);
+    columns.push({ panes: Array.from({ length: count }, () => next++) });
+  }
+  return columns;
+}
+function splitPercent(remaining) {
+  return Math.round((remaining - 1) / remaining * 100);
+}
+
 // src/tmux/session.ts
 var exact = (session) => `=${session}`, exactTarget = (session) => `=${session}:`, LAYOUT_OPTION = "@pk_layout";
 function sessionExists(tmux, session) {
@@ -20335,21 +20384,6 @@ function enterSession(tmux, session, insideTmux) {
     tmux.exec(["switch-client", "-t", exact(session)]);
   else
     tmux.interactive(["attach-session", "-t", exact(session)]);
-}
-
-// src/layout/plan.ts
-function planLayout(n2, settings2) {
-  if (n2 < 1)
-    return [];
-  let cols = Math.min(Math.max(1, settings2.maxColumns), n2), base = Math.floor(n2 / cols), extra = n2 % cols, columns = [], next = 0;
-  for (let c2 = 0;c2 < cols; c2++) {
-    let getsExtra = settings2.extraPane === "left" ? c2 < extra : c2 >= cols - extra, count = base + (getsExtra ? 1 : 0);
-    columns.push({ panes: Array.from({ length: count }, () => next++) });
-  }
-  return columns;
-}
-function splitPercent(remaining) {
-  return Math.round((remaining - 1) / remaining * 100);
 }
 
 // src/tmux/build.ts
@@ -20517,6 +20551,55 @@ No project contains ${ctx.cwd}. Run \`pk add\` to register this directory or add
   return enterSession(tmux, ws.session, inside), 0;
 }
 
+// src/commands/edit.ts
+function matchScript(pane, candidates, root, home) {
+  let { cmd, cwd } = typeof pane === "string" ? { cmd: pane, cwd: void 0 } : pane;
+  if (cmd === void 0)
+    return;
+  let dir = resolvePath(cwd ?? ".", root, home), i2 = candidates.findIndex((c2) => c2.cmd === cmd && resolvePath(c2.dir || ".", root, home) === dir);
+  return i2 < 0 ? void 0 : i2;
+}
+async function editCommand(ctx, project) {
+  let {
+    config: config2,
+    base,
+    projectId: id2,
+    local
+  } = loadWorkspace(ctx, project, (c2, b2) => findProjectByCwd(ctx.cwd, projectRoots(c2, ctx.home, b2)));
+  if (!id2)
+    return ctx.err(`No project contains ${ctx.cwd}; opening the config. Use pk config for that, pk add to add this directory.`), configCommand(ctx);
+  let entry = config2.projects[id2];
+  if (!entry)
+    throw new PkError(unknownMessage("project", id2, Object.keys(config2.projects)));
+  let path = local?.path ?? configPath(ctx.env, ctx.home), text2 = readFileSync5(path, "utf8"), at = local ? [] : ["projects", id2], root = resolvePath(entry.root, base, ctx.home), candidates = detectScripts(root), single = !Array.isArray(entry.layouts), old = Array.isArray(entry.layouts) ? entry.layouts : [entry.layouts];
+  intro(`pk edit ${id2}`);
+  let layouts = [];
+  for (let l of old) {
+    let existing = l.panes.map((pane) => ({
+      pane,
+      match: matchScript(pane, candidates, root, ctx.home)
+    })), message = single ? "Panes (space to toggle)" : `Panes for "${l.id}"`;
+    layouts.push({ id: l.id ?? "dev", panes: await pickPanes(candidates, root, message, existing) });
+  }
+  await addLayouts(layouts, candidates, root, !single);
+  let out = text2;
+  if (layouts.length === old.length)
+    layouts.forEach((l, i2) => {
+      out = setAt(out, [...at, "layouts", ...single ? [] : [i2], "panes"], orShell(l.panes));
+    });
+  else {
+    let next = layouts.map((l, i2) => {
+      let { id: _id, panes: _panes, ...rest } = old[i2] ?? { panes: [] };
+      return { id: l.id, ...rest, panes: orShell(l.panes) };
+    });
+    if (out = setAt(out, [...at, "layouts"], next), single)
+      out = setAt(out, [...at, "default"], layouts[0]?.id);
+  }
+  writeFileSync3(path, out);
+  let parsed = parseJsonc(out, path), updated = local ? parsed : parsed.projects?.[id2];
+  return note(JSON.stringify({ [id2]: updated }, null, 2), `Updated ${tildify(path, ctx.home)}`), outro(`Run it: pk ${id2} (--fresh to rebuild a running session)`), 0;
+}
+
 // src/commands/kill.ts
 function killCommand(ctx, project) {
   let { config: config2, projectId: id2 } = loadWorkspace(ctx, project, (c2, b2) => findProjectByCwd(ctx.cwd, projectRoots(c2, ctx.home, b2)));
@@ -20602,8 +20685,10 @@ async function main(argv, ctx) {
         return complete(ctx, cmd.words);
       case "ls":
         return lsCommand(ctx);
+      case "config":
+        return configCommand(ctx);
       case "edit":
-        return editCommand(ctx);
+        return await editCommand(ctx, cmd.project);
       case "kill":
         return killCommand(ctx, cmd.project);
       case "add":

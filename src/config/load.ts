@@ -19,7 +19,7 @@ export const STARTER_CONFIG = `// panekiller (pk) config. JSONC: comments and tr
 // One layout: "layouts": { "panes": [...] }
 // Several:    "layouts": [{ "id": "dev", "panes": [...] }, ...] plus "default": "dev"
 //
-// Run \`pk add\` inside a project to scaffold an entry, \`pk edit\` to edit this file.
+// Run \`pk add\` inside a project to scaffold an entry, \`pk edit\` to change one, \`pk config\` to edit this file.
 // Full reference: https://github.com/Christian-Hoeller/panekiller#config
 {
   "$schema": "./schema.json",

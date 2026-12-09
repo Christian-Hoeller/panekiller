@@ -137,6 +137,131 @@ describe('pk add', () => {
   });
 });
 
+describe('pk edit', () => {
+  const withApp = (layouts: string, extra = '') => `{
+  // keep me
+  "projects": {
+    "shop": { "root": "~/shop", "layouts": { "panes": ["x"] } },
+    "my-app": {
+      "root": "projects/my-app",
+      "env": { "A": "1" }, // project comment
+      ${extra}"layouts": ${layouts}
+    }
+  }
+}
+`;
+  const single = `{ "editor": { "cmd": "vim" }, "panes": [{ "name": "api", "cmd": "bun run dev", "env": { "X": "y" } }, "make watch"] }`;
+
+  test('project of $PWD: existing panes preselected, kept panes unchanged, rest untouched', async () => {
+    writeFileSync(configFile, withApp(single));
+    answers = [[0, 2], false];
+    expect(await main(['edit'], ctx())).toBe(0);
+
+    const [pick] = asked('multiselect');
+    expect(pick?.initialValues).toEqual([0, 3]);
+    expect((pick?.options as Opts[] | undefined)?.map((o) => [o.label, o.hint])).toEqual([
+      ['bun run dev', 'root'],
+      ['bun run build', 'root'],
+      ['bun run dev', 'apps/web'],
+      ['make watch', 'from config'],
+    ]);
+    const text = readFileSync(configFile, 'utf8');
+    expect(text).toContain('// keep me');
+    expect(text).toContain('// project comment');
+    expect(projects()['my-app']).toEqual({
+      root: 'projects/my-app',
+      env: { A: '1' },
+      layouts: {
+        editor: { cmd: 'vim' },
+        panes: [
+          { name: 'api', cmd: 'bun run dev', env: { X: 'y' } },
+          { name: 'web', cmd: 'bun run dev', cwd: 'apps/web' },
+        ],
+      },
+    });
+    expect(asked('outro')[0]?.message).toContain('pk my-app');
+  });
+
+  test('adding a layout to a single one: names it, becomes the default', async () => {
+    writeFileSync(configFile, withApp(single));
+    answers = [[], true, 'full', 'web', [2], false];
+    expect(await main(['edit', 'my-app'], ctx({ cwd: tmp }))).toBe(0);
+    expect(projects()['my-app']).toEqual({
+      root: 'projects/my-app',
+      env: { A: '1' },
+      layouts: [
+        { id: 'full', editor: { cmd: 'vim' }, panes: [{ name: 'shell' }] },
+        { id: 'web', panes: [{ name: 'web', cmd: 'bun run dev', cwd: 'apps/web' }] },
+      ],
+      default: 'full',
+    });
+  });
+
+  test('several layouts: one prompt each, ids kept, no rename', async () => {
+    const layouts = `[{ "id": "dev", "panes": ["bun run dev"] }, { "id": "web", "panes": [{ "cwd": "./apps/web", "cmd": "bun run dev" }] }]`;
+    writeFileSync(configFile, withApp(layouts, '"default": "web", '));
+    answers = [[0, 1], [2], true, 'all', [0, 2], false];
+    expect(await main(['edit', 'my-app'], ctx())).toBe(0);
+    expect(asked('multiselect').map((m) => [m.message, m.initialValues])).toEqual([
+      ['Panes for "dev"', [0]],
+      ['Panes for "web"', [2]],
+      ['Panes for "all"', [0, 2]],
+    ]);
+    expect(asked('text').map((t) => t.message)).toEqual(['Layout id']);
+    expect(projects()['my-app']).toMatchObject({
+      default: 'web',
+      layouts: [
+        { id: 'dev', panes: ['bun run dev', { name: 'build', cmd: 'bun run build' }] },
+        { id: 'web', panes: [{ cwd: './apps/web', cmd: 'bun run dev' }] },
+        {
+          id: 'all',
+          panes: [
+            { name: 'dev', cmd: 'bun run dev' },
+            { name: 'web', cmd: 'bun run dev', cwd: 'apps/web' },
+          ],
+        },
+      ],
+    });
+  });
+
+  test('.panekiller project: writes the file, not the config', async () => {
+    const file = join(app, '.panekiller');
+    writeFileSync(file, '{\n  // repo layout\n  "layouts": { "panes": ["make watch"] }\n}\n');
+    try {
+      answers = [[0, 3], false];
+      expect(await main(['edit'], ctx())).toBe(0);
+      expect(readFileSync(file, 'utf8')).toContain('// repo layout');
+      expect(parseJsonc(readFileSync(file, 'utf8'))).toEqual({
+        layouts: { panes: ['make watch', { name: 'dev', cmd: 'bun run dev' }] },
+      });
+      expect(readFileSync(configFile, 'utf8')).toBe(CONFIG);
+    } finally {
+      rmSync(file);
+    }
+  });
+
+  test('unknown project → error, nothing asked', async () => {
+    const c = ctx();
+    expect(await main(['edit', 'nope'], c)).toBe(1);
+    expect(c.stderr[0]).toContain('Unknown project "nope"');
+    expect(calls).toEqual([]);
+  });
+
+  test('outside any project: hint, then opens the config', async () => {
+    const c = ctx({ cwd: tmp, env: { PK_CONFIG: configFile, EDITOR: 'true' } });
+    expect(await main(['edit'], c)).toBe(0);
+    expect(c.stderr[0]).toContain('pk config');
+    expect(c.stdout).toEqual(['✓ config valid']);
+  });
+
+  test('cancel → config untouched', async () => {
+    writeFileSync(configFile, withApp(single));
+    answers = [CANCEL];
+    expect(await main(['edit'], ctx())).toBe(0);
+    expect(readFileSync(configFile, 'utf8')).toBe(withApp(single));
+  });
+});
+
 describe('pk switch picker', () => {
   const inside = { PK_CONFIG: configFile, TMUX: '/tmp/x,1,0', TMUX_PANE: '%3' };
 

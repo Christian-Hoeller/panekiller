@@ -3,7 +3,7 @@ import { basename, dirname, join, relative } from 'node:path';
 import * as p from '@clack/prompts';
 import { applyEdits, modify } from 'jsonc-parser';
 import { loadConfig } from '../config/load';
-import { ID_PATTERN, RESERVED_IDS } from '../config/schema';
+import { ID_PATTERN, type Pane, RESERVED_IDS } from '../config/schema';
 import type { Context } from '../context';
 import { isInside, tildify } from '../util/paths';
 import { cancelled } from './prompt';
@@ -73,7 +73,7 @@ export function detectScripts(root: string): ScriptCandidate[] {
   return out;
 }
 
-export type PaneEntry = string | { name?: string; cmd: string; cwd?: string };
+export type PaneEntry = Pane;
 
 export function paneEntry(c: ScriptCandidate): PaneEntry {
   return { name: c.name, cmd: c.cmd, ...(c.dir && { cwd: c.dir }) };
@@ -82,22 +82,28 @@ export function paneEntry(c: ScriptCandidate): PaneEntry {
 export type LayoutDraft = { id: string; panes: PaneEntry[] };
 
 /** Project entry: a single layout object, or an array + default when there are several. */
+export const orShell = (panes: PaneEntry[]): PaneEntry[] => (panes.length ? panes : [{ name: 'shell' }]);
+
 export function buildEntry(root: string, layouts: LayoutDraft[]): Record<string, unknown> {
-  const fix = (panes: PaneEntry[]) => (panes.length ? panes : [{ name: 'shell' }]);
-  if (layouts.length <= 1) return { root, layouts: { panes: fix(layouts[0]?.panes ?? []) } };
+  if (layouts.length <= 1) return { root, layouts: { panes: orShell(layouts[0]?.panes ?? []) } };
   return {
     root,
     default: layouts[0]?.id,
-    layouts: layouts.map((l) => ({ id: l.id, panes: fix(l.panes) })),
+    layouts: layouts.map((l) => ({ id: l.id, panes: orShell(l.panes) })),
   };
+}
+
+/** Sets the value at `path` keeping comments and formatting elsewhere. */
+export function setAt(text: string, path: (string | number)[], value: unknown): string {
+  const edits = modify(text, path, value, {
+    formattingOptions: { insertSpaces: true, tabSize: 2, eol: '\n' },
+  });
+  return applyEdits(text, edits);
 }
 
 /** Inserts `projects.<id>` keeping existing comments and formatting. */
 export function insertProject(text: string, id: string, entry: unknown): string {
-  const edits = modify(text, ['projects', id], entry, {
-    formattingOptions: { insertSpaces: true, tabSize: 2, eol: '\n' },
-  });
-  return applyEdits(text, edits);
+  return setAt(text, ['projects', id], entry);
 }
 
 /** How `root` is written: relative when under the config dir, else with `~`. */
@@ -121,24 +127,89 @@ export function validateId(id: string, existing: readonly string[]): string | un
   return undefined;
 }
 
-async function pickPanes(candidates: ScriptCandidate[], root: string, message: string): Promise<PaneEntry[]> {
-  if (!candidates.length) {
+/** A pane already in the config; `match` is the index of the detected script it runs, if any. */
+export type ExistingPane = { pane: Pane; match: number | undefined };
+
+const paneLabel = (pane: Pane): string => (typeof pane === 'string' ? pane : (pane.cmd ?? 'shell'));
+
+/**
+ * Multiselect over detected scripts plus existing panes that match none of them.
+ * Without existing panes dev* scripts are preselected, otherwise exactly the existing ones.
+ * Kept panes come first in their old order (unchanged, so env/name survive), new picks after.
+ */
+export async function pickPanes(
+  candidates: ScriptCandidate[],
+  root: string,
+  message: string,
+  existing: ExistingPane[] = [],
+): Promise<PaneEntry[]> {
+  if (!candidates.length && !existing.length) {
     const cmd = cancelled(await p.text({ message: `${message} (no scripts found; empty = plain shell)` }));
     return cmd?.trim() ? [cmd.trim()] : [];
   }
-  const picked = cancelled(
-    await p.multiselect({
-      message,
-      required: false,
-      initialValues: candidates.flatMap((c, i) => (isDevScript(c.script) ? [i] : [])),
-      options: candidates.map((c, i) => ({
-        value: i,
-        label: c.cmd,
-        hint: c.dir ? relative(root, join(root, c.dir)) : 'root',
-      })),
-    }),
+  const extra = existing.filter((e) => e.match === undefined);
+  const initialValues = existing.length
+    ? [
+        ...existing.flatMap((e) => (e.match === undefined ? [] : [e.match])),
+        ...extra.map((_, i) => candidates.length + i),
+      ]
+    : candidates.flatMap((c, i) => (isDevScript(c.script) ? [i] : []));
+  const picked = new Set(
+    cancelled(
+      await p.multiselect({
+        message,
+        required: false,
+        initialValues: [...new Set(initialValues)],
+        options: [
+          ...candidates.map((c, i) => ({
+            value: i,
+            label: c.cmd,
+            hint: c.dir ? relative(root, join(root, c.dir)) : 'root',
+          })),
+          ...extra.map((e, i) => ({
+            value: candidates.length + i,
+            label: paneLabel(e.pane),
+            hint: 'from config',
+          })),
+        ],
+      }),
+    ),
   );
-  return picked.map((i) => paneEntry(candidates[i] as ScriptCandidate));
+  const kept = existing.filter((e) => picked.has(e.match ?? candidates.length + extra.indexOf(e)));
+  const added = candidates.flatMap((c, i) =>
+    picked.has(i) && !existing.some((e) => e.match === i) ? [paneEntry(c)] : [],
+  );
+  return [...kept.map((e) => e.pane), ...added];
+}
+
+/**
+ * "Add another layout?" loop. The first time, a lone unnamed layout gets an id
+ * (`named` = it already has a real one).
+ */
+export async function addLayouts(
+  layouts: LayoutDraft[],
+  candidates: ScriptCandidate[],
+  root: string,
+  named = false,
+): Promise<void> {
+  while (cancelled(await p.confirm({ message: 'Add another layout?', initialValue: false }))) {
+    const first = layouts[0];
+    if (layouts.length === 1 && first && !named) {
+      first.id = cancelled(
+        await p.text({
+          message: 'Id of the first layout',
+          initialValue: first.id,
+          validate: (v) => validateId(v ?? '', []),
+        }),
+      );
+    }
+    named = true;
+    const taken = layouts.map((l) => l.id);
+    const lid = cancelled(
+      await p.text({ message: 'Layout id', validate: (v) => validateId(v ?? '', taken) }),
+    );
+    layouts.push({ id: lid, panes: await pickPanes(candidates, root, `Panes for "${lid}"`) });
+  }
 }
 
 export async function addCommand(ctx: Context): Promise<number> {
@@ -154,27 +225,10 @@ export async function addCommand(ctx: Context): Promise<number> {
       validate: (v) => validateId(v ?? '', existing),
     }),
   );
-  const first = await pickPanes(candidates, ctx.cwd, 'Panes (space to toggle)');
-  const layouts: LayoutDraft[] = [{ id: 'dev', panes: first }];
-  while (cancelled(await p.confirm({ message: 'Add another layout?', initialValue: false }))) {
-    if (layouts.length === 1) {
-      layouts[0] = {
-        id: cancelled(
-          await p.text({
-            message: 'Id of the first layout',
-            initialValue: 'dev',
-            validate: (v) => validateId(v ?? '', []),
-          }),
-        ),
-        panes: first,
-      };
-    }
-    const taken = layouts.map((l) => l.id);
-    const lid = cancelled(
-      await p.text({ message: 'Layout id', validate: (v) => validateId(v ?? '', taken) }),
-    );
-    layouts.push({ id: lid, panes: await pickPanes(candidates, ctx.cwd, `Panes for "${lid}"`) });
-  }
+  const layouts: LayoutDraft[] = [
+    { id: 'dev', panes: await pickPanes(candidates, ctx.cwd, 'Panes (space to toggle)') },
+  ];
+  await addLayouts(layouts, candidates, ctx.cwd);
 
   const entry = buildEntry(rootFor(ctx.cwd, dirname(path), ctx.home), layouts);
   writeFileSync(path, insertProject(text, id, entry));

@@ -6,7 +6,8 @@ export type Candidate = { value: string; description: string };
 
 const SUBCOMMAND_HELP: Record<(typeof SUBCOMMANDS)[number], string> = {
   ls: 'list projects and running sessions',
-  edit: 'edit the config',
+  config: 'open the config in $EDITOR',
+  edit: "change a project's panes",
   kill: 'kill a project session',
   add: 'add the current directory as a project',
   switch: 'pick a session and jump to it',
@@ -50,6 +51,7 @@ export function completionCandidates(
     ];
   }
   if (before.length !== 1 || first === undefined) return [];
+  if (first === 'edit') return projectCandidates(config);
   if (first === 'kill') {
     const live = running();
     const ids = Object.keys(config.projects);

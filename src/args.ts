@@ -11,7 +11,8 @@ export type OpenFlags = {
 export type Command =
   | { kind: 'open'; project?: string; layout?: string; flags: OpenFlags }
   | { kind: 'ls' }
-  | { kind: 'edit' }
+  | { kind: 'config' }
+  | { kind: 'edit'; project?: string }
   | { kind: 'kill'; project?: string }
   | { kind: 'add' }
   | { kind: 'switch'; name?: string; dryRun: boolean }
@@ -20,7 +21,7 @@ export type Command =
   | { kind: 'help' }
   | { kind: 'version' };
 
-export const SUBCOMMANDS = ['ls', 'edit', 'kill', 'add', 'switch', 'completions', 'help'] as const;
+export const SUBCOMMANDS = ['ls', 'config', 'edit', 'kill', 'add', 'switch', 'completions', 'help'] as const;
 
 export const OPEN_FLAGS = ['--fresh', '--attach', '--dry-run', '--detached', '-d'] as const;
 const GLOBAL_FLAGS = ['--help', '-h', '--version', '-v'] as const;
@@ -44,10 +45,16 @@ export function parseArgs(argv: readonly string[]): Command {
     case 'help':
       return { kind: 'help' };
     case 'ls':
-    case 'edit':
+    case 'config':
     case 'add':
       noArgs(first, rest);
       return { kind: first };
+    case 'edit': {
+      const flag = rest.find((a) => a.startsWith('-'));
+      if (flag) throw unknownFlag(flag, GLOBAL_FLAGS);
+      if (rest.length > 1) throw new PkError('pk edit takes at most one project.');
+      return rest[0] === undefined ? { kind: 'edit' } : { kind: 'edit', project: rest[0] };
+    }
     case 'kill': {
       const flag = rest.find((a) => a.startsWith('-'));
       if (flag) throw unknownFlag(flag, GLOBAL_FLAGS);
@@ -104,9 +111,10 @@ Usage:
                              the config project whose root contains $PWD
   pk <project> [layout]      open a project (default or given layout)
   pk ls                      list projects, layouts and running sessions
-  pk edit                    open the config in $EDITOR, validate after
-  pk kill [project]          kill the project's session (default: project of $PWD)
+  pk config                  open the config in $EDITOR, validate after
   pk add                     add $PWD as a project (interactive)
+  pk edit [project]          change a project's panes (interactive, default: project of $PWD)
+  pk kill [project]          kill the project's session (default: project of $PWD)
   pk switch [name]           pick a tmux session or project and jump to it
   pk completions zsh         print the zsh completion script
 
