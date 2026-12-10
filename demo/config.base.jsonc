@@ -10,6 +10,7 @@
   "projects": {
     "shop": {
       "root": "projects/shop",
+      "containers": ["shop-db", "shop-redis"],
       "default": "dev",
       "layouts": [
         { "id": "dev", "panes": ["bun run dev:api", "bun run dev:web", "bun run dev:worker"] },
@@ -23,6 +24,7 @@
     },
     "blog": {
       "root": "projects/blog",
+      "containers": ["blog-db"],
       "layouts": { "panes": ["bun run dev"] }
     }
   }

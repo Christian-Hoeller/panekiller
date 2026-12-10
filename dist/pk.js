@@ -15,6 +15,9 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { createInterface } from "node:readline/promises";
 
+// src/docker/client.ts
+import { execFileSync as execFileSync2 } from "node:child_process";
+
 // src/tmux/client.ts
 import { execFileSync, spawnSync } from "node:child_process";
 
@@ -96,6 +99,47 @@ function createTmux(opts = {}) {
   };
 }
 
+// src/docker/client.ts
+class DockerError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "DockerError";
+  }
+}
+function formatDockerCommand(args) {
+  return ["docker", ...args].map(shellQuote).join(" ");
+}
+function stderrOf2(e) {
+  let s = e.stderr;
+  return (typeof s === "string" ? s : Buffer.isBuffer(s) ? s.toString("utf8") : "").trim();
+}
+function createDocker(opts = {}) {
+  let print = opts.print ?? ((line) => process.stdout.write(`${line}
+`)), run = (args) => execFileSync2("docker", args, {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    env: process.env
+  });
+  return {
+    query(args) {
+      try {
+        return run(args);
+      } catch {
+        return null;
+      }
+    },
+    exec(args) {
+      if (opts.dryRun)
+        return print(formatDockerCommand(args)), "";
+      try {
+        return run(args);
+      } catch (e) {
+        throw new DockerError(`docker ${args[0]} failed: ${stderrOf2(e) || String(e)}`);
+      }
+    }
+  };
+}
+
 // src/context.ts
 function defaultContext() {
   let env = process.env, out = (t) => process.stdout.write(t.endsWith(`
@@ -113,6 +157,7 @@ function defaultContext() {
 `),
     exists: existsSync,
     tmux: ({ dryRun }) => createTmux({ ...env.PK_TMUX_SOCKET && { socket: env.PK_TMUX_SOCKET }, dryRun, print: out }),
+    docker: ({ dryRun }) => createDocker({ dryRun, print: out }),
     ask: async (question) => {
       let rl = createInterface({ input: process.stdin, output: process.stdout });
       try {
@@ -157,7 +202,24 @@ function unknownMessage(kind, input, candidates, where = "") {
 }
 
 // src/args.ts
-var SUBCOMMANDS = ["ls", "config", "edit", "kill", "add", "switch", "completions", "help"], OPEN_FLAGS = ["--fresh", "--attach", "--dry-run", "--detached", "-d"], GLOBAL_FLAGS = ["--help", "-h", "--version", "-v"];
+var SUBCOMMANDS = [
+  "ls",
+  "config",
+  "edit",
+  "kill",
+  "add",
+  "switch",
+  "up",
+  "completions",
+  "help"
+], OPEN_FLAGS = [
+  "--fresh",
+  "--attach",
+  "--dry-run",
+  "--detached",
+  "-d",
+  "--no-containers"
+], GLOBAL_FLAGS = ["--help", "-h", "--version", "-v"];
 function unknownFlag(flag, valid) {
   let guess = closest(flag, valid);
   return new PkError(`Unknown flag ${flag}.${guess ? ` Did you mean ${guess}?` : ""} See pk --help.`);
@@ -165,6 +227,20 @@ function unknownFlag(flag, valid) {
 function noArgs(name, rest) {
   if (rest.length)
     throw new PkError(`pk ${name} takes no arguments (got: ${rest.join(" ")}).`);
+}
+function dryRunAndOne(rest, tooMany) {
+  let dryRun = !1, positionals = [];
+  for (let a of rest)
+    if (a === "--dry-run")
+      dryRun = !0;
+    else if (a.startsWith("-"))
+      throw unknownFlag(a, ["--dry-run", ...GLOBAL_FLAGS]);
+    else
+      positionals.push(a);
+  if (positionals.length > 1)
+    throw new PkError(tooMany);
+  let [name] = positionals;
+  return { dryRun, ...name !== void 0 && { name } };
 }
 function parseArgs(argv) {
   let [first, ...rest] = argv;
@@ -198,18 +274,12 @@ function parseArgs(argv) {
       return rest[0] === void 0 ? { kind: "kill" } : { kind: "kill", project: rest[0] };
     }
     case "switch": {
-      let dryRun = !1, positionals2 = [];
-      for (let a of rest)
-        if (a === "--dry-run")
-          dryRun = !0;
-        else if (a.startsWith("-"))
-          throw unknownFlag(a, ["--dry-run", ...GLOBAL_FLAGS]);
-        else
-          positionals2.push(a);
-      if (positionals2.length > 1)
-        throw new PkError("pk switch takes at most one session.");
-      let [name] = positionals2;
+      let { dryRun, name } = dryRunAndOne(rest, "pk switch takes at most one session.");
       return { kind: "switch", ...name !== void 0 && { name }, dryRun };
+    }
+    case "up": {
+      let { dryRun, name } = dryRunAndOne(rest, "pk up takes at most one project.");
+      return { kind: "up", ...name !== void 0 && { project: name }, dryRun };
     }
     case "completions": {
       if (rest.length !== 1 || rest[0] !== "zsh")
@@ -217,7 +287,7 @@ function parseArgs(argv) {
       return { kind: "completions", shell: "zsh" };
     }
   }
-  let flags = { fresh: !1, attach: !1, dryRun: !1, detached: !1 }, positionals = [];
+  let flags = { fresh: !1, attach: !1, dryRun: !1, detached: !1, containers: !0 }, positionals = [];
   for (let a of argv)
     if (a === "--fresh")
       flags.fresh = !0;
@@ -227,6 +297,8 @@ function parseArgs(argv) {
       flags.dryRun = !0;
     else if (a === "--detached" || a === "-d")
       flags.detached = !0;
+    else if (a === "--no-containers")
+      flags.containers = !1;
     else if (a.startsWith("-"))
       throw unknownFlag(a, [...OPEN_FLAGS, ...GLOBAL_FLAGS]);
     else
@@ -255,13 +327,16 @@ Usage:
   pk edit [project]          change a project's panes (interactive, default: project of $PWD)
   pk kill [project]          kill the project's session (default: project of $PWD)
   pk switch [name]           pick a tmux session or project and jump to it
+  pk up [project]            (re)start the project's docker containers, stopping
+                             others on the same ports (default: current session)
   pk completions zsh         print the zsh completion script
 
 Flags (open):
   --fresh                    kill an existing session and rebuild it
   --attach                   attach to an existing session without asking
-  --dry-run                  print the tmux commands instead of running them
+  --dry-run                  print the tmux and docker commands instead of running them
   -d, --detached             create the session but don't attach/switch
+  --no-containers            don't start the project's docker containers
   -h, --help                 show this help
   -v, --version              show the version
 
@@ -19714,7 +19789,17 @@ function date4(params) {
   return _coercedDate(ZodDate, params);
 }
 // src/config/schema.ts
-var ID_PATTERN = /^[a-z0-9][a-z0-9-_]*$/, RESERVED_IDS = ["ls", "config", "edit", "kill", "add", "switch", "completions", "help"], id = exports_external.string().regex(ID_PATTERN, "must match ^[a-z0-9][a-z0-9-_]*$ (lowercase, digits, - and _)"), env = exports_external.record(exports_external.string(), exports_external.string()), editorSchema = exports_external.strictObject({
+var ID_PATTERN = /^[a-z0-9][a-z0-9-_]*$/, RESERVED_IDS = [
+  "ls",
+  "config",
+  "edit",
+  "kill",
+  "add",
+  "switch",
+  "up",
+  "completions",
+  "help"
+], id = exports_external.string().regex(ID_PATTERN, "must match ^[a-z0-9][a-z0-9-_]*$ (lowercase, digits, - and _)"), env = exports_external.record(exports_external.string(), exports_external.string()), editorSchema = exports_external.strictObject({
   enabled: exports_external.boolean().default(!0).describe("Append an editor window to every session"),
   windowName: exports_external.string().min(1).default("editor"),
   cmd: exports_external.string().default("nvim .").describe("Typed into the editor window")
@@ -19743,13 +19828,15 @@ var ID_PATTERN = /^[a-z0-9][a-z0-9-_]*$/, RESERVED_IDS = ["ls", "config", "edit"
 ]), baseFields = {
   root: exports_external.string().min(1).describe("Project root: absolute, ~, or relative to the config file. Must exist"),
   env: env.optional().describe("Applied to every pane and the editor"),
-  editor: editorOverride.optional().describe("Deep-merged over settings.editor")
+  editor: editorOverride.optional().describe("Deep-merged over settings.editor"),
+  containers: exports_external.array(exports_external.string().min(1)).optional().describe("Docker containers (names) started on open and by pk up; other running containers on the same host ports are stopped")
 }, layoutSchema = exports_external.strictObject({
   id: id.optional().describe("Required when layouts is an array"),
   panes: exports_external.array(paneSchema).min(1),
   root: baseFields.root.optional(),
   env: baseFields.env,
-  editor: baseFields.editor
+  editor: baseFields.editor,
+  containers: baseFields.containers
 }), projectFields = {
   ...baseFields,
   layouts: exports_external.union([layoutSchema, exports_external.array(layoutSchema).min(1)]),
@@ -19915,6 +20002,74 @@ function loadConfig(opts) {
   return { config: validateConfig(parseJsonc(text2, path), path), path, text: text2 };
 }
 
+// src/docker/containers.ts
+var INSPECT_FORMAT = "{{.Name}}\t{{.State.Running}}\t{{json .HostConfig.PortBindings}}";
+function parseInspect(out) {
+  let containers = [];
+  for (let line of out.split(`
+`)) {
+    if (!line.trim())
+      continue;
+    let [name = "", running = "", json2 = "null"] = line.split("\t"), bindings = null;
+    try {
+      bindings = JSON.parse(json2);
+    } catch {}
+    let ports = /* @__PURE__ */ new Set;
+    for (let [key, list] of Object.entries(bindings ?? {})) {
+      let proto = key.split("/")[1] ?? "tcp";
+      for (let b2 of list ?? [])
+        if (b2.HostPort)
+          ports.add(`${b2.HostPort}/${proto}`);
+    }
+    containers.push({ name: name.replace(/^\//, ""), running: running === "true", ports: [...ports] });
+  }
+  return containers;
+}
+function listContainers(docker) {
+  let names = docker.query(["ps", "-a", "--format", "{{.Names}}"]);
+  if (names === null)
+    return null;
+  let list = names.split(`
+`).filter(Boolean);
+  if (!list.length)
+    return [];
+  let out = docker.query(["inspect", "--format", INSPECT_FORMAT, ...list]);
+  return out === null ? null : parseInspect(out);
+}
+function planContainers(wanted, all) {
+  let byName = new Map(all.map((c2) => [c2.name, c2])), unique = [...new Set(wanted)], found = unique.flatMap((n2) => byName.get(n2) ?? []), names = new Set(found.map((c2) => c2.name)), needed = new Set(found.filter((c2) => !c2.running).flatMap((c2) => c2.ports));
+  return {
+    missing: unique.filter((n2) => !byName.has(n2)),
+    stop: all.filter((c2) => c2.running && !names.has(c2.name)).map((c2) => ({ name: c2.name, ports: c2.ports.filter((p2) => needed.has(p2)) })).filter((c2) => c2.ports.length > 0),
+    start: found.filter((c2) => !c2.running).map((c2) => c2.name),
+    running: found.filter((c2) => c2.running).map((c2) => c2.name)
+  };
+}
+function upContainers(docker, wanted, report) {
+  if (!wanted.length)
+    return !0;
+  let all = listContainers(docker);
+  if (!all)
+    return report.warn("Containers skipped: docker is not installed or its daemon is not running."), !1;
+  let plan = planContainers(wanted, all);
+  if (plan.missing.length)
+    report.warn(`No such container: ${plan.missing.join(", ")}`);
+  try {
+    if (plan.stop.length) {
+      for (let s of plan.stop)
+        report.out(`Stopping ${s.name} (blocks ${s.ports.join(", ")})`);
+      docker.exec(["stop", ...plan.stop.map((s) => s.name)]);
+    }
+    if (plan.start.length)
+      report.out(`Starting ${plan.start.join(", ")}`), docker.exec(["start", ...plan.start]);
+  } catch (e) {
+    if (!(e instanceof DockerError))
+      throw e;
+    return report.warn(e.message), !1;
+  }
+  return plan.missing.length === 0;
+}
+
 // src/util/paths.ts
 import { realpathSync } from "node:fs";
 import { isAbsolute, join as join2, resolve, sep } from "node:path";
@@ -20009,11 +20164,12 @@ function paneEntry(c2) {
   return { name: c2.name, cmd: c2.cmd, ...c2.dir && { cwd: c2.dir } };
 }
 var orShell = (panes) => panes.length ? panes : [{ name: "shell" }];
-function buildEntry(root, layouts) {
+function buildEntry(root, layouts, containers = []) {
+  let base = { root, ...containers.length && { containers: [...containers] } };
   if (layouts.length <= 1)
-    return { root, layouts: { panes: orShell(layouts[0]?.panes ?? []) } };
+    return { ...base, layouts: { panes: orShell(layouts[0]?.panes ?? []) } };
   return {
-    root,
+    ...base,
     default: layouts[0]?.id,
     layouts: layouts.map((l) => ({ id: l.id, panes: orShell(l.panes) }))
   };
@@ -20085,6 +20241,24 @@ async function addLayouts(layouts, candidates, root, named = !1) {
     layouts.push({ id: lid, panes: await pickPanes(candidates, root, `Panes for "${lid}"`) });
   }
 }
+async function pickContainers(docker, existing = []) {
+  let all = listContainers(docker) ?? [], extra = existing.filter((n2) => !all.some((c2) => c2.name === n2));
+  if (!all.length && !extra.length)
+    return;
+  return cancelled(await multiselect({
+    message: "Docker containers to start with it (stops others on the same ports)",
+    required: !1,
+    initialValues: [...existing],
+    options: [
+      ...all.map((c2) => ({
+        value: c2.name,
+        label: c2.name,
+        hint: `${c2.running ? "running" : "stopped"}${c2.ports.length ? `, ${c2.ports.join(" ")}` : ""}`
+      })),
+      ...extra.map((n2) => ({ value: n2, label: n2, hint: "not found" }))
+    ]
+  }));
+}
 async function addCommand(ctx) {
   let { config: config2, path, text: text2 } = loadConfig({ env: ctx.env, home: ctx.home, notice: ctx.err }), existing = Object.keys(config2.projects), candidates = detectScripts(ctx.cwd);
   intro("pk add");
@@ -20096,7 +20270,7 @@ async function addCommand(ctx) {
     { id: "dev", panes: await pickPanes(candidates, ctx.cwd, "Panes (space to toggle)") }
   ];
   await addLayouts(layouts, candidates, ctx.cwd);
-  let entry = buildEntry(rootFor(ctx.cwd, dirname2(path), ctx.home), layouts);
+  let containers = await pickContainers(ctx.docker({ dryRun: !1 })), entry = buildEntry(rootFor(ctx.cwd, dirname2(path), ctx.home), layouts, containers);
   return writeFileSync2(path, insertProject(text2, id2, entry)), note(JSON.stringify({ [id2]: entry }, null, 2), `Added to ${tildify(path, ctx.home)}`), outro(`Run it: pk ${id2}`), 0;
 }
 
@@ -20145,7 +20319,7 @@ function resolve2(config2, projectId, layoutId, opts) {
   let project = config2.projects[projectId];
   if (!project)
     throw new PkError(unknownMessage("project", projectId, Object.keys(config2.projects)));
-  let { id: id2, layout } = pickLayout(projectId, project, layoutId), { editor: baseEditor, ...settings2 } = config2.settings, { layouts: _l, default: _d, ...projectBase } = project, { id: _id, panes, ...layoutBase } = layout, merged = deepMerge({ root: project.root, editor: baseEditor, env: {} }, projectBase, layoutBase), root = resolvePath(merged.root, opts.base ?? "/", opts.home), resolvedPanes = panes.map(normalizePane).map((p2) => ({
+  let { id: id2, layout } = pickLayout(projectId, project, layoutId), { editor: baseEditor, ...settings2 } = config2.settings, { layouts: _l, default: _d, ...projectBase } = project, { id: _id, panes, ...layoutBase } = layout, merged = deepMerge({ root: project.root, editor: baseEditor, env: {}, containers: [] }, projectBase, layoutBase), root = resolvePath(merged.root, opts.base ?? "/", opts.home), resolvedPanes = panes.map(normalizePane).map((p2) => ({
     ...p2.cmd !== void 0 && { cmd: p2.cmd },
     ...p2.name !== void 0 && { name: p2.name },
     cwd: p2.cwd ? resolvePath(p2.cwd, root, opts.home) : root,
@@ -20162,6 +20336,7 @@ function resolve2(config2, projectId, layoutId, opts) {
     root,
     env: merged.env,
     editor: merged.editor,
+    containers: merged.containers,
     settings: settings2,
     panes: resolvedPanes
   };
@@ -20175,6 +20350,7 @@ var SUBCOMMAND_HELP = {
   kill: "kill a project session",
   add: "add the current directory as a project",
   switch: "pick a session and jump to it",
+  up: "start a project's docker containers",
   completions: "print the shell completion script",
   help: "show help"
 }, FLAG_HELP = [
@@ -20182,6 +20358,7 @@ var SUBCOMMAND_HELP = {
   { value: "--attach", description: "attach to an existing session without asking" },
   { value: "--dry-run", description: "print the tmux commands" },
   { value: "--detached", description: "create the session, don't attach" },
+  { value: "--no-containers", description: "don't start the docker containers" },
   { value: "--help", description: "show help" },
   { value: "--version", description: "show the version" }
 ];
@@ -20191,7 +20368,7 @@ function projectCandidates(config2, ids = Object.keys(config2.projects)) {
 function completionCandidates(config2, words, running) {
   let current = words.at(-1) ?? "", before = words.slice(0, -1).filter((w) => !w.startsWith("-")), [first] = before;
   if (current.startsWith("-")) {
-    if (first === "switch")
+    if (first === "switch" || first === "up")
       return FLAG_HELP.filter((f2) => f2.value === "--dry-run");
     return first === void 0 || config2.projects[first] ? FLAG_HELP : [];
   }
@@ -20202,7 +20379,7 @@ function completionCandidates(config2, words, running) {
     ];
   if (before.length !== 1 || first === void 0)
     return [];
-  if (first === "edit")
+  if (first === "edit" || first === "up")
     return projectCandidates(config2);
   if (first === "kill") {
     let live = running(), ids = Object.keys(config2.projects), up = ids.filter((id2) => live.has(sessionName(id2)));
@@ -20522,6 +20699,12 @@ function lsCommand(ctx) {
 function projectRoots(config2, home, base = "/") {
   return Object.fromEntries(Object.entries(config2.projects).map(([id2, p2]) => [id2, resolvePath(p2.root, base, home)]));
 }
+function startContainers(ctx, containers, dryRun) {
+  return upContainers(ctx.docker({ dryRun }), containers, {
+    out: ctx.out,
+    warn: (t2) => ctx.err(`pk: ${t2}`)
+  });
+}
 async function openCommand(ctx, args) {
   let { config: config2, base, projectId } = loadWorkspace(ctx, args.project, (c2, b2) => findProjectByCwd(ctx.cwd, projectRoots(c2, ctx.home, b2)));
   if (!projectId)
@@ -20542,6 +20725,8 @@ No project contains ${ctx.cwd}. Run \`pk add\` to register this directory or add
       return ctx.out("Cancelled."), 0;
     action = answer;
   }
+  if (args.flags.containers)
+    startContainers(ctx, ws.containers, args.flags.dryRun);
   if (action === "recreate")
     killSession(tmux, ws.session);
   if (action === "create" || action === "recreate")
@@ -20582,7 +20767,7 @@ async function editCommand(ctx, project) {
     layouts.push({ id: l.id ?? "dev", panes: await pickPanes(candidates, root, message, existing) });
   }
   await addLayouts(layouts, candidates, root, !single);
-  let out = text2;
+  let before = entry.containers ?? [], containers = await pickContainers(ctx.docker({ dryRun: !1 }), before), out = text2;
   if (layouts.length === old.length)
     layouts.forEach((l, i2) => {
       out = setAt(out, [...at, "layouts", ...single ? [] : [i2], "panes"], orShell(l.panes));
@@ -20595,6 +20780,10 @@ async function editCommand(ctx, project) {
     if (out = setAt(out, [...at, "layouts"], next), single)
       out = setAt(out, [...at, "default"], layouts[0]?.id);
   }
+  if (containers && containers.join(`
+`) !== before.join(`
+`))
+    out = setAt(out, [...at, "containers"], containers.length ? containers : void 0);
   writeFileSync3(path, out);
   let parsed = parseJsonc(out, path), updated = local ? parsed : parsed.projects?.[id2];
   return note(JSON.stringify({ [id2]: updated }, null, 2), `Updated ${tildify(path, ctx.home)}`), outro(`Run it: pk ${id2} (--fresh to rebuild a running session)`), 0;
@@ -20657,8 +20846,25 @@ async function switchCommand(ctx, cmd) {
     return enterSession(tmux, target.session, inside), 0;
   return openCommand(ctx, {
     project: target.id,
-    flags: { attach: !0, fresh: !1, dryRun: cmd.dryRun, detached: !1 }
+    flags: { attach: !0, fresh: !1, dryRun: cmd.dryRun, detached: !1, containers: !0 }
   });
+}
+
+// src/commands/up.ts
+function upCommand(ctx, cmd) {
+  let tmux = ctx.tmux({ dryRun: !1 }), current = cmd.project === void 0 && ctx.env.TMUX ? currentSession(tmux, ctx.env.TMUX_PANE) : void 0, fromCwd = (c2, b2) => findProjectByCwd(ctx.cwd, projectRoots(c2, ctx.home, b2)), ws = loadWorkspace(ctx, cmd.project ?? current, fromCwd);
+  if (current !== void 0 && !ws.config.projects[current])
+    ws = loadWorkspace(ctx, void 0, fromCwd);
+  let { config: config2, base, projectId } = ws;
+  if (!projectId)
+    throw new PkError(`No project contains ${ctx.cwd}. Usage: pk up <project>`);
+  let project = config2.projects[projectId], running = project ? sessionLayout(tmux, sessionName(projectId)) : void 0, layout = running && project && layoutIds(project).includes(running) ? running : void 0, resolved = resolve2(config2, projectId, layout, { home: ctx.home, exists: ctx.exists, base });
+  if (!resolved.containers.length)
+    return ctx.out(`No containers configured for "${projectId}" (layout ${resolved.layoutId}).`), 0;
+  let ok = startContainers(ctx, resolved.containers, cmd.dryRun);
+  if (ok && !cmd.dryRun)
+    ctx.out(`Containers up: ${resolved.containers.join(", ")}`);
+  return ok ? 0 : 1;
 }
 
 // src/main.ts
@@ -20695,6 +20901,8 @@ async function main(argv, ctx) {
         return await addCommand(ctx);
       case "switch":
         return await switchCommand(ctx, cmd);
+      case "up":
+        return upCommand(ctx, cmd);
       case "open":
         return await openCommand(ctx, cmd);
     }

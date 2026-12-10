@@ -19,7 +19,7 @@
 
 ## What it does
 
-Every project starts the same way: `cd` in, open a tmux session, split panes, `cd` into sub-dirs, start each dev server, open the editor in a second window. `pk` does all of that from one JSON config: `pk clipboard` and the session is there, servers running, `nvim` waiting. Run plain `pk` inside a project and it figures out which one you mean.
+Every project starts the same way: `cd` in, open a tmux session, split panes, `cd` into sub-dirs, start each dev server, open the editor in a second window. `pk` does all of that from one JSON config: `pk clipboard` and the session is there, servers running, `nvim` waiting. It can also start the project's docker containers, stopping whatever else holds their ports (every project's postgres on `5432`? only the one you're working on runs). Run plain `pk` inside a project and it figures out which one you mean.
 
 ## Install
 
@@ -44,7 +44,7 @@ Optional, for muscle memory: `alias tmn=pk`.
 Inside a project:
 
 ```sh
-pk add   # pick the scripts that should get a pane
+pk add   # pick the scripts that should get a pane (and docker containers to start)
 pk       # open it
 ```
 
@@ -111,6 +111,7 @@ Location: `$PK_CONFIG`, else `${XDG_CONFIG_HOME:-~/.config}/panekiller/config.js
 | `root` | string | required. Absolute, `~`, or relative to the config file. Must exist |
 | `env` | `{ [key]: string }` | applied to every pane and the editor |
 | `editor` | partial `settings.editor` | merged over the global editor settings |
+| `containers` | string[] | docker container names started on open, see [Docker containers](#docker-containers) |
 | `layouts` | layout or layout[] | required |
 | `default` | layout id | required with an array, not allowed with a single object |
 
@@ -118,7 +119,7 @@ Location: `$PK_CONFIG`, else `${XDG_CONFIG_HOME:-~/.config}/panekiller/config.js
 |---|---|---|
 | `id` | string | required in arrays, `^[a-z0-9][a-z0-9-_]*$`, unique |
 | `panes` | pane[] | required, at least one |
-| `root`, `env`, `editor` | | override the project's values for this layout |
+| `root`, `env`, `editor`, `containers` | | override the project's values for this layout |
 
 | Pane field | Type | Notes |
 |---|---|---|
@@ -128,7 +129,7 @@ Location: `$PK_CONFIG`, else `${XDG_CONFIG_HOME:-~/.config}/panekiller/config.js
 | `name` | string | pane title when `paneTitles` is on |
 | `env` | `{ [key]: string }` | merged over project/layout env |
 
-Merge order: `settings` ← project ← layout ← pane. Objects merge, arrays replace. Project ids can't be `ls`, `config`, `edit`, `kill`, `add`, `switch`, `completions` or `help` (`switch` and `config` are new: rename a project called that before upgrading).
+Merge order: `settings` ← project ← layout ← pane. Objects merge, arrays replace. Project ids can't be `ls`, `config`, `edit`, `kill`, `add`, `switch`, `up`, `completions` or `help` (`up`, `switch` and `config` are new: rename a project called that before upgrading).
 
 Errors point at the spot: `projects.clipboard.layouts[1].id: required when layouts is an array`.
 
@@ -155,7 +156,7 @@ Run plain `pk` anywhere inside the project: the nearest `.panekiller` in `$PWD` 
 |---|---|
 | `id` | optional. Session name, defaults to the directory name (lowercased, other characters become `-`). `pk <id>` from inside the project also picks the file |
 | `root` | optional. Defaults to the file's directory; relative paths resolve against it |
-| `layouts`, `default`, `env`, `editor` | as for config projects |
+| `layouts`, `default`, `env`, `editor`, `containers` | as for config projects |
 
 ## Layouts
 
@@ -187,10 +188,11 @@ Each pane runs your normal interactive shell; `pk` types the command into it. Th
 | `pk <project> [layout]` | open a project with its default or the given layout |
 | `pk ls` | projects, layouts (`*` = default) and running sessions |
 | `pk config` | open the config in `$EDITOR` (fallback `nvim`), validate when it closes |
-| `pk add` | add `$PWD` as a project, picking scripts from `package.json` and workspaces (`dev*` preselected) |
-| `pk edit [project]` | the `pk add` dialog for an existing project (default: project of `$PWD`), current panes preselected; only the panes change, the rest of the entry stays |
+| `pk add` | add `$PWD` as a project, picking scripts from `package.json` and workspaces (`dev*` preselected) and docker containers |
+| `pk edit [project]` | the `pk add` dialog for an existing project (default: project of `$PWD`), current panes and containers preselected; only panes and containers change, the rest of the entry stays |
 | `pk kill [project]` | kill the project's session (default: project of `$PWD`) |
 | `pk switch [name]` | pick a running tmux session or a configured project and jump to it |
+| `pk up [project]` | start the project's [containers](#docker-containers) again (default: the pk session you're in, else project of `$PWD`) |
 | `pk completions zsh` | print the zsh completion script |
 
 | Flag | |
@@ -198,7 +200,8 @@ Each pane runs your normal interactive shell; `pk` types the command into it. Th
 | `--fresh` | kill an existing session and rebuild it |
 | `--attach` | attach to an existing session without asking |
 | `-d`, `--detached` | create the session, don't attach (scripts, CI) |
-| `--dry-run` | print the tmux commands instead of running them |
+| `--no-containers` | don't start the project's docker containers |
+| `--dry-run` | print the tmux and docker commands instead of running them |
 | `-h`, `--help` / `-v`, `--version` | |
 
 Inside tmux, `pk` switches the client to the session instead of nesting.
@@ -219,6 +222,28 @@ pk switch scratch    # straight to a running session, or build and enter a proje
 A name matches a running session first, then a project id. Projects that aren't running are built with their default layout. Inside tmux it switches the client, outside it attaches. `--dry-run` prints the tmux commands; without a terminal a name is required.
 
 ![pick a session and jump to it](assets/demo-switch.gif)
+
+## Docker containers
+
+List the containers a project needs and `pk` starts them on every open (new session or attach), before the panes boot:
+
+```jsonc
+"shop": {
+  "root": "~/projects/shop",
+  "containers": ["shop-db", "shop-redis"],   // docker container names (docker ps -a)
+  "layouts": { "panes": ["bun run dev"] }
+}
+```
+
+Any other **running** container that publishes a host port one of them needs is stopped first (`docker stop`, never removed). Three projects each with a postgres on `5432`: whichever you open gets the port. Containers must already exist (`docker compose up` once, or `docker create`). `pk add` and `pk edit` list all containers (running or not, with their ports) in a picker; `pk edit` preselects the configured ones. Or write `containers` in the config by hand.
+
+It all happens in the `pk` call itself, no extra pane or window: the `Stopping …` / `Starting …` lines are printed before the session opens, and the panes start right after `docker start` returns (it does not wait for healthchecks).
+
+![pk shop takes port 5432 from blog, pk up blog takes it back](assets/demo-containers.gif)
+
+Switching back: in the older session run `pk up`. It takes the ports back, stopping the newer project's containers. It uses the session you're in (and its running layout), else the project of `$PWD`, or `pk up <project>`.
+
+A layout's `containers` replace the project's. Docker missing, a container not found or failing to start is a warning: the session still opens. `--no-containers` skips it all.
 
 ## Existing sessions
 

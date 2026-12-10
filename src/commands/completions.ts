@@ -11,6 +11,7 @@ const SUBCOMMAND_HELP: Record<(typeof SUBCOMMANDS)[number], string> = {
   kill: 'kill a project session',
   add: 'add the current directory as a project',
   switch: 'pick a session and jump to it',
+  up: "start a project's docker containers",
   completions: 'print the shell completion script',
   help: 'show help',
 };
@@ -20,6 +21,7 @@ const FLAG_HELP: Candidate[] = [
   { value: '--attach', description: 'attach to an existing session without asking' },
   { value: '--dry-run', description: 'print the tmux commands' },
   { value: '--detached', description: "create the session, don't attach" },
+  { value: '--no-containers', description: "don't start the docker containers" },
   { value: '--help', description: 'show help' },
   { value: '--version', description: 'show the version' },
 ];
@@ -41,7 +43,7 @@ export function completionCandidates(
   const before = words.slice(0, -1).filter((w) => !w.startsWith('-'));
   const [first] = before;
   if (current.startsWith('-')) {
-    if (first === 'switch') return FLAG_HELP.filter((f) => f.value === '--dry-run');
+    if (first === 'switch' || first === 'up') return FLAG_HELP.filter((f) => f.value === '--dry-run');
     return first === undefined || config.projects[first] ? FLAG_HELP : [];
   }
   if (before.length === 0) {
@@ -51,7 +53,7 @@ export function completionCandidates(
     ];
   }
   if (before.length !== 1 || first === undefined) return [];
-  if (first === 'edit') return projectCandidates(config);
+  if (first === 'edit' || first === 'up') return projectCandidates(config);
   if (first === 'kill') {
     const live = running();
     const ids = Object.keys(config.projects);

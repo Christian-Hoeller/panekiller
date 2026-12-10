@@ -1,7 +1,17 @@
 import { z } from 'zod';
 
 export const ID_PATTERN = /^[a-z0-9][a-z0-9-_]*$/;
-export const RESERVED_IDS = ['ls', 'config', 'edit', 'kill', 'add', 'switch', 'completions', 'help'] as const;
+export const RESERVED_IDS = [
+  'ls',
+  'config',
+  'edit',
+  'kill',
+  'add',
+  'switch',
+  'up',
+  'completions',
+  'help',
+] as const;
 
 const id = z.string().regex(ID_PATTERN, 'must match ^[a-z0-9][a-z0-9-_]*$ (lowercase, digits, - and _)');
 const env = z.record(z.string(), z.string());
@@ -53,6 +63,12 @@ const baseFields = {
   root: z.string().min(1).describe('Project root: absolute, ~, or relative to the config file. Must exist'),
   env: env.optional().describe('Applied to every pane and the editor'),
   editor: editorOverride.optional().describe('Deep-merged over settings.editor'),
+  containers: z
+    .array(z.string().min(1))
+    .optional()
+    .describe(
+      'Docker containers (names) started on open and by pk up; other running containers on the same host ports are stopped',
+    ),
 };
 
 export const layoutSchema = z.strictObject({
@@ -61,6 +77,7 @@ export const layoutSchema = z.strictObject({
   root: baseFields.root.optional(),
   env: baseFields.env,
   editor: baseFields.editor,
+  containers: baseFields.containers,
 });
 
 const projectFields = {

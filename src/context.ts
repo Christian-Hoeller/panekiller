@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { createInterface } from 'node:readline/promises';
 import type { Env } from './config/load';
+import { createDocker, type Docker } from './docker/client';
 import type { Size } from './tmux/build';
 import { createTmux, type Tmux } from './tmux/client';
 
@@ -16,6 +17,7 @@ export type Context = {
   err: (text: string) => void;
   exists: (path: string) => boolean;
   tmux: (opts: { dryRun: boolean }) => Tmux;
+  docker: (opts: { dryRun: boolean }) => Docker;
   ask: (question: string) => Promise<string>;
 };
 
@@ -33,6 +35,7 @@ export function defaultContext(): Context {
     exists: existsSync,
     tmux: ({ dryRun }) =>
       createTmux({ ...(env.PK_TMUX_SOCKET && { socket: env.PK_TMUX_SOCKET }), dryRun, print: out }),
+    docker: ({ dryRun }) => createDocker({ dryRun, print: out }),
     ask: async (question) => {
       const rl = createInterface({ input: process.stdin, output: process.stdout });
       try {

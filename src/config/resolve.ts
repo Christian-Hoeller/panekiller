@@ -21,6 +21,8 @@ export type ResolvedWorkspace = {
   root: string;
   env: Record<string, string>;
   editor: EditorSettings;
+  /** Docker containers to start; a layout's list replaces the project's. */
+  containers: string[];
   settings: Omit<Settings, 'editor'>;
   panes: ResolvedPane[];
 };
@@ -75,11 +77,12 @@ export function resolve(
   const { editor: baseEditor, ...settings } = config.settings;
   const { layouts: _l, default: _d, ...projectBase } = project;
   const { id: _id, panes, ...layoutBase } = layout;
-  const merged = deepMerge<{ root: string; editor: EditorSettings; env: Record<string, string> }>(
-    { root: project.root, editor: baseEditor, env: {} },
-    projectBase,
-    layoutBase,
-  );
+  const merged = deepMerge<{
+    root: string;
+    editor: EditorSettings;
+    env: Record<string, string>;
+    containers: string[];
+  }>({ root: project.root, editor: baseEditor, env: {}, containers: [] }, projectBase, layoutBase);
 
   const root = resolvePath(merged.root, opts.base ?? '/', opts.home);
   const resolvedPanes = panes.map(normalizePane).map(
@@ -103,6 +106,7 @@ export function resolve(
     root,
     env: merged.env,
     editor: merged.editor,
+    containers: merged.containers,
     settings,
     panes: resolvedPanes,
   };

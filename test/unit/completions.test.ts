@@ -29,14 +29,17 @@ test('word 1: projects + subcommands', () => {
     'kill',
     'add',
     'switch',
+    'up',
     'completions',
     'help',
   ]);
   expect(values([])).toEqual(values(['']));
 });
 
-test('word 2 after edit: projects', () => {
+test('word 2 after edit / up: projects', () => {
   expect(values(['edit', ''])).toEqual(['nms', 'clipboard']);
+  expect(values(['up', ''])).toEqual(['nms', 'clipboard']);
+  expect(values(['up', '--'])).toEqual(['--dry-run']);
 });
 
 test('word 2 after a project: its layouts', () => {
@@ -71,6 +74,7 @@ test('flags', () => {
     '--attach',
     '--dry-run',
     '--detached',
+    '--no-containers',
     '--help',
     '--version',
   ]);

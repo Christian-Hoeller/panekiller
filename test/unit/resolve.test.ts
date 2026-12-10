@@ -10,6 +10,15 @@ const config = configSchema.parse({
   projects: {
     single: { root: '~/single', layouts: { panes: ['bun run dev'] } },
     named: { root: '/n', layouts: { id: 'main', panes: [{ cwd: 'sub' }] } },
+    dock: {
+      root: '/d',
+      containers: ['db', 'redis'],
+      default: 'all',
+      layouts: [
+        { id: 'all', panes: ['x'] },
+        { id: 'web', containers: ['web-db'], panes: ['x'] },
+      ],
+    },
     multi: {
       root: '~/multi',
       env: { A: 'project', B: 'project' },
@@ -52,6 +61,7 @@ describe('resolve', () => {
       root: '/h/single',
       env: {},
       editor: { enabled: true, windowName: 'editor', cmd: 'nvim .' },
+      containers: [],
       settings: {
         layout: { maxColumns: 2, extraPane: 'left' },
         appsWindowName: 'apps',
@@ -91,6 +101,11 @@ describe('resolve', () => {
     expect(ws.panes.map((p) => p.cwd)).toEqual(['/h/elsewhere', '/abs']);
   });
 
+  test('containers: project default, layout replaces', () => {
+    expect(resolve(config, 'dock', undefined, opts).containers).toEqual(['db', 'redis']);
+    expect(resolve(config, 'dock', 'web', opts).containers).toEqual(['web-db']);
+  });
+
   test('layout can move the root', () => {
     expect(resolve(config, 'multi', 'moved', opts).root).toBe('/moved');
   });
@@ -101,7 +116,7 @@ describe('resolve', () => {
 
   test('unknown project / layout with suggestions', () => {
     expect(thrown(() => resolve(config, 'mutli', undefined, opts)).message).toBe(
-      'Unknown project "mutli". Did you mean "multi"?\nValid projects: single, named, multi',
+      'Unknown project "mutli". Did you mean "multi"?\nValid projects: single, named, dock, multi',
     );
     expect(thrown(() => resolve(config, 'multi', 'dve', opts)).message).toBe(
       'Unknown layout "dve" for project "multi". Did you mean "dev"?\nValid layouts: dev, fe, moved',

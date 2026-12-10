@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { parseArgs } from '../../src/args';
 import { PkError } from '../../src/util/errors';
 
-const none = { fresh: false, attach: false, dryRun: false, detached: false };
+const none = { fresh: false, attach: false, dryRun: false, detached: false, containers: true };
 
 function err(argv: string[]): string {
   try {
@@ -83,6 +83,17 @@ describe('parseArgs', () => {
     });
     expect(parseArgs(['switch', 'blog', '-h'])).toEqual({ kind: 'help' });
     expect(err(['switch', 'a', 'b'])).toBe('pk switch takes at most one session.');
+  });
+
+  test('up', () => {
+    expect(parseArgs(['up'])).toEqual({ kind: 'up', dryRun: false });
+    expect(parseArgs(['up', 'shop', '--dry-run'])).toEqual({ kind: 'up', project: 'shop', dryRun: true });
+    expect(err(['up', 'a', 'b'])).toBe('pk up takes at most one project.');
+    expect(err(['up', '--fresh'])).toBe('Unknown flag --fresh. See pk --help.');
+  });
+
+  test('--no-containers', () => {
+    expect(parseArgs(['x', '--no-containers'])).toMatchObject({ flags: { ...none, containers: false } });
   });
 
   test('help / version anywhere', () => {

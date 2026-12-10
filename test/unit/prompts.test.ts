@@ -137,6 +137,57 @@ describe('pk add', () => {
   });
 });
 
+describe('containers picker', () => {
+  const DOCKER = [
+    { name: 'app-db', running: true, ports: ['5432/tcp'] },
+    { name: 'cache', running: false, ports: [] },
+  ];
+
+  test('pk add: lists containers with state + ports, saves the picks', async () => {
+    answers = ['my-app', [0], false, ['app-db']];
+    expect(await main(['add'], ctx({ containers: DOCKER }))).toBe(0);
+    const pick = asked('multiselect')[1];
+    expect(pick?.initialValues).toEqual([]);
+    expect((pick?.options as Opts[] | undefined)?.map((o) => [o.label, o.hint])).toEqual([
+      ['app-db', 'running, 5432/tcp'],
+      ['cache', 'stopped'],
+    ]);
+    expect(projects()['my-app']).toMatchObject({ root: 'projects/my-app', containers: ['app-db'] });
+  });
+
+  test('pk add without containers: not asked, no key', async () => {
+    answers = ['my-app', [0], false];
+    expect(await main(['add'], ctx())).toBe(0);
+    expect(projects()['my-app']).not.toHaveProperty('containers');
+  });
+
+  test('pk edit: preselects configured ones (unknown ones too), writes / removes the key', async () => {
+    const cfg = (containers: string) => `{
+  "projects": {
+    "my-app": { "root": "projects/my-app", ${containers}"layouts": { "panes": ["bun run dev"] } }
+  }
+}
+`;
+    writeFileSync(configFile, cfg('"containers": ["gone"], '));
+    answers = [[0], false, ['gone', 'cache']];
+    expect(await main(['edit'], ctx({ containers: DOCKER }))).toBe(0);
+    const pick = asked('multiselect')[1];
+    expect(pick?.initialValues).toEqual(['gone']);
+    expect((pick?.options as Opts[] | undefined)?.at(-1)).toMatchObject({ label: 'gone', hint: 'not found' });
+    expect(projects()['my-app']).toMatchObject({ containers: ['gone', 'cache'] });
+
+    calls.length = 0;
+    answers = [[0], false, []];
+    expect(await main(['edit'], ctx({ containers: DOCKER }))).toBe(0);
+    expect(projects()['my-app']).not.toHaveProperty('containers');
+
+    writeFileSync(configFile, cfg(''));
+    answers = [[0], false, []];
+    expect(await main(['edit'], ctx({ containers: DOCKER }))).toBe(0);
+    expect(readFileSync(configFile, 'utf8')).not.toContain('containers');
+  });
+});
+
 describe('pk edit', () => {
   const withApp = (layouts: string, extra = '') => `{
   // keep me

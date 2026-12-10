@@ -177,6 +177,116 @@ describe('open', () => {
   });
 });
 
+describe('containers', () => {
+  const DOCKER = [
+    { name: 'shop-db', running: false, ports: ['5432/tcp'] },
+    { name: 'shop-api-db', running: false, ports: ['5433/tcp'] },
+    { name: 'blog-db', running: true, ports: ['5432/tcp'] },
+  ];
+  const withContainers = () => {
+    const cfg = structuredClone(CONFIG) as {
+      projects: { shop: { containers?: string[]; layouts: { containers?: string[] }[] } };
+    };
+    cfg.projects.shop.containers = ['shop-db'];
+    const be = cfg.projects.shop.layouts[1];
+    if (be) be.containers = ['shop-api-db'];
+    writeFileSync(configFile, JSON.stringify(cfg));
+  };
+  const dockerCmds = (c: FakeContext) =>
+    c.dockerFake.calls.filter((a) => a[0] === 'stop' || a[0] === 'start');
+
+  test('open stops blockers and starts containers before building the session', async () => {
+    withContainers();
+    const c = ctx({ containers: DOCKER });
+    expect(await main(['shop', '-d'], c)).toBe(0);
+    expect(dockerCmds(c)).toEqual([
+      ['stop', 'blog-db'],
+      ['start', 'shop-db'],
+    ]);
+    expect(c.stdout).toEqual([
+      'Stopping blog-db (blocks 5432/tcp)',
+      'Starting shop-db',
+      'Created session "shop" (layout dev).',
+    ]);
+  });
+
+  test('open: layout containers replace the project ones, also when attaching', async () => {
+    withContainers();
+    const c = ctx({ containers: DOCKER, sessions: { shop: 'be' } });
+    expect(await main(['shop', 'be', '--attach', '-d'], c)).toBe(0);
+    expect(dockerCmds(c)).toEqual([['start', 'shop-api-db']]);
+  });
+
+  test('open --no-containers, and docker trouble is only a warning', async () => {
+    withContainers();
+    const off = ctx({ containers: DOCKER });
+    expect(await main(['shop', '-d', '--no-containers'], off)).toBe(0);
+    expect(off.dockerFake.calls).toEqual([]);
+
+    const down = ctx({ dockerDown: true });
+    expect(await main(['shop', '-d'], down)).toBe(0);
+    expect(down.stderr[0]).toStartWith('pk: Containers skipped');
+    expect(cmds(down)).toContain('new-session');
+  });
+
+  test('up: the current pk session with its running layout', async () => {
+    withContainers();
+    const env = { PK_CONFIG: configFile, TMUX: '/tmp/x,1,0' };
+    const c = ctx({ env, cwd: '/', containers: DOCKER, sessions: { shop: 'be' }, current: 'shop' });
+    expect(await main(['up'], c)).toBe(0);
+    expect(dockerCmds(c)).toEqual([['start', 'shop-api-db']]);
+    expect(c.stdout.at(-1)).toBe('Containers up: shop-api-db');
+  });
+
+  test('up: takes the ports back from another project', async () => {
+    withContainers();
+    const docker = DOCKER.map((d) => ({ ...d, running: d.name === 'blog-db' }));
+    const c = ctx({ containers: docker });
+    expect(await main(['up', 'shop'], c)).toBe(0);
+    expect(dockerCmds(c)).toEqual([
+      ['stop', 'blog-db'],
+      ['start', 'shop-db'],
+    ]);
+  });
+
+  test('up: non-pk session falls back to cwd; unknown running layout → default', async () => {
+    withContainers();
+    const env = { PK_CONFIG: configFile, TMUX: '/tmp/x,1,0' };
+    const c = ctx({ env, containers: DOCKER, sessions: { scratch: '', shop: 'gone' }, current: 'scratch' });
+    expect(await main(['up'], c)).toBe(0);
+    expect(dockerCmds(c)).toEqual([
+      ['stop', 'blog-db'],
+      ['start', 'shop-db'],
+    ]);
+  });
+
+  test('up: dry-run, nothing configured, no project, failures', async () => {
+    withContainers();
+    const dry = ctx({ containers: DOCKER });
+    expect(await main(['up', '--dry-run'], dry)).toBe(0);
+    expect(dockerCmds(dry)).toEqual([]);
+    expect(dry.stdout).toEqual([
+      'Stopping blog-db (blocks 5432/tcp)',
+      'docker stop blog-db',
+      'Starting shop-db',
+      'docker start shop-db',
+    ]);
+    expect(dry.dockerFake.containers[0]?.running).toBe(false);
+
+    writeFileSync(configFile, JSON.stringify(CONFIG));
+    const none = ctx({ containers: DOCKER });
+    expect(await main(['up'], none)).toBe(0);
+    expect(none.stdout).toEqual(['No containers configured for "shop" (layout dev).']);
+
+    expect(await main(['up'], ctx({ cwd: '/' }))).toBe(1);
+
+    withContainers();
+    const missing = ctx();
+    expect(await main(['up'], missing)).toBe(1);
+    expect(missing.stderr).toEqual(['pk: No such container: shop-db']);
+  });
+});
+
 describe('ls / kill', () => {
   test('ls marks default and running', async () => {
     const c = ctx({ sessions: { shop: 'be' } });

@@ -5,3 +5,4 @@ coverage
 /scratch.ts
 demo/config.json
 demo/schema.json
+demo/docker.json

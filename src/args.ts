@@ -6,6 +6,8 @@ export type OpenFlags = {
   attach: boolean;
   dryRun: boolean;
   detached: boolean;
+  /** Start the project's docker containers (`--no-containers` turns it off). */
+  containers: boolean;
 };
 
 export type Command =
@@ -16,14 +18,32 @@ export type Command =
   | { kind: 'kill'; project?: string }
   | { kind: 'add' }
   | { kind: 'switch'; name?: string; dryRun: boolean }
+  | { kind: 'up'; project?: string; dryRun: boolean }
   | { kind: 'completions'; shell: 'zsh' }
   | { kind: 'complete'; words: string[] }
   | { kind: 'help' }
   | { kind: 'version' };
 
-export const SUBCOMMANDS = ['ls', 'config', 'edit', 'kill', 'add', 'switch', 'completions', 'help'] as const;
+export const SUBCOMMANDS = [
+  'ls',
+  'config',
+  'edit',
+  'kill',
+  'add',
+  'switch',
+  'up',
+  'completions',
+  'help',
+] as const;
 
-export const OPEN_FLAGS = ['--fresh', '--attach', '--dry-run', '--detached', '-d'] as const;
+export const OPEN_FLAGS = [
+  '--fresh',
+  '--attach',
+  '--dry-run',
+  '--detached',
+  '-d',
+  '--no-containers',
+] as const;
 const GLOBAL_FLAGS = ['--help', '-h', '--version', '-v'] as const;
 
 function unknownFlag(flag: string, valid: readonly string[]): PkError {
@@ -33,6 +53,20 @@ function unknownFlag(flag: string, valid: readonly string[]): PkError {
 
 function noArgs(name: string, rest: string[]): void {
   if (rest.length) throw new PkError(`pk ${name} takes no arguments (got: ${rest.join(' ')}).`);
+}
+
+/** `[--dry-run] [name]` */
+function dryRunAndOne(rest: string[], tooMany: string): { dryRun: boolean; name?: string } {
+  let dryRun = false;
+  const positionals: string[] = [];
+  for (const a of rest) {
+    if (a === '--dry-run') dryRun = true;
+    else if (a.startsWith('-')) throw unknownFlag(a, ['--dry-run', ...GLOBAL_FLAGS]);
+    else positionals.push(a);
+  }
+  if (positionals.length > 1) throw new PkError(tooMany);
+  const [name] = positionals;
+  return { dryRun, ...(name !== undefined && { name }) };
 }
 
 export function parseArgs(argv: readonly string[]): Command {
@@ -62,16 +96,12 @@ export function parseArgs(argv: readonly string[]): Command {
       return rest[0] === undefined ? { kind: 'kill' } : { kind: 'kill', project: rest[0] };
     }
     case 'switch': {
-      let dryRun = false;
-      const positionals: string[] = [];
-      for (const a of rest) {
-        if (a === '--dry-run') dryRun = true;
-        else if (a.startsWith('-')) throw unknownFlag(a, ['--dry-run', ...GLOBAL_FLAGS]);
-        else positionals.push(a);
-      }
-      if (positionals.length > 1) throw new PkError('pk switch takes at most one session.');
-      const [name] = positionals;
+      const { dryRun, name } = dryRunAndOne(rest, 'pk switch takes at most one session.');
       return { kind: 'switch', ...(name !== undefined && { name }), dryRun };
+    }
+    case 'up': {
+      const { dryRun, name } = dryRunAndOne(rest, 'pk up takes at most one project.');
+      return { kind: 'up', ...(name !== undefined && { project: name }), dryRun };
     }
     case 'completions': {
       if (rest.length !== 1 || rest[0] !== 'zsh') {
@@ -81,13 +111,14 @@ export function parseArgs(argv: readonly string[]): Command {
     }
   }
 
-  const flags: OpenFlags = { fresh: false, attach: false, dryRun: false, detached: false };
+  const flags: OpenFlags = { fresh: false, attach: false, dryRun: false, detached: false, containers: true };
   const positionals: string[] = [];
   for (const a of argv) {
     if (a === '--fresh') flags.fresh = true;
     else if (a === '--attach') flags.attach = true;
     else if (a === '--dry-run') flags.dryRun = true;
     else if (a === '--detached' || a === '-d') flags.detached = true;
+    else if (a === '--no-containers') flags.containers = false;
     else if (a.startsWith('-')) throw unknownFlag(a, [...OPEN_FLAGS, ...GLOBAL_FLAGS]);
     else positionals.push(a);
   }
@@ -116,13 +147,16 @@ Usage:
   pk edit [project]          change a project's panes (interactive, default: project of $PWD)
   pk kill [project]          kill the project's session (default: project of $PWD)
   pk switch [name]           pick a tmux session or project and jump to it
+  pk up [project]            (re)start the project's docker containers, stopping
+                             others on the same ports (default: current session)
   pk completions zsh         print the zsh completion script
 
 Flags (open):
   --fresh                    kill an existing session and rebuild it
   --attach                   attach to an existing session without asking
-  --dry-run                  print the tmux commands instead of running them
+  --dry-run                  print the tmux and docker commands instead of running them
   -d, --detached             create the session but don't attach/switch
+  --no-containers            don't start the project's docker containers
   -h, --help                 show this help
   -v, --version              show the version
 

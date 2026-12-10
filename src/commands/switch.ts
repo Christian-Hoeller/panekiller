@@ -84,6 +84,6 @@ export async function switchCommand(ctx: Context, cmd: { name?: string; dryRun: 
   }
   return openCommand(ctx, {
     project: target.id,
-    flags: { attach: true, fresh: false, dryRun: cmd.dryRun, detached: false },
+    flags: { attach: true, fresh: false, dryRun: cmd.dryRun, detached: false, containers: true },
   });
 }

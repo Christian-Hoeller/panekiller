@@ -13,6 +13,7 @@ import {
   type ExistingPane,
   type LayoutDraft,
   orShell,
+  pickContainers,
   pickPanes,
   type ScriptCandidate,
   setAt,
@@ -74,6 +75,8 @@ export async function editCommand(ctx: Context, project: string | undefined): Pr
     layouts.push({ id: l.id ?? 'dev', panes: await pickPanes(candidates, root, message, existing) });
   }
   await addLayouts(layouts, candidates, root, !single);
+  const before = entry.containers ?? [];
+  const containers = await pickContainers(ctx.docker({ dryRun: false }), before);
 
   let out = text;
   if (layouts.length === old.length) {
@@ -88,6 +91,9 @@ export async function editCommand(ctx: Context, project: string | undefined): Pr
     });
     out = setAt(out, [...at, 'layouts'], next);
     if (single) out = setAt(out, [...at, 'default'], layouts[0]?.id);
+  }
+  if (containers && containers.join('\n') !== before.join('\n')) {
+    out = setAt(out, [...at, 'containers'], containers.length ? containers : undefined);
   }
   writeFileSync(path, out);
   const parsed = parseJsonc(out, path) as { projects?: Record<string, unknown> };

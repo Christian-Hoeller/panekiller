@@ -3,6 +3,7 @@ import { loadWorkspace } from '../config/local';
 import { resolve } from '../config/resolve';
 import type { Config } from '../config/schema';
 import type { Context } from '../context';
+import { upContainers } from '../docker/containers';
 import { buildSession } from '../tmux/build';
 import { enterSession, killSession, sessionExists, sessionLayout } from '../tmux/session';
 import { PkError } from '../util/errors';
@@ -14,6 +15,14 @@ export function projectRoots(config: Config, home: string, base = '/'): Record<s
   return Object.fromEntries(
     Object.entries(config.projects).map(([id, p]) => [id, resolvePath(p.root, base, home)]),
   );
+}
+
+/** Starts the containers, stopping others on their ports. Docker trouble is a warning, never fatal. */
+export function startContainers(ctx: Context, containers: readonly string[], dryRun: boolean): boolean {
+  return upContainers(ctx.docker({ dryRun }), containers, {
+    out: ctx.out,
+    warn: (t) => ctx.err(`pk: ${t}`),
+  });
 }
 
 export type OpenArgs = { project?: string; layout?: string; flags: OpenFlags };
@@ -54,6 +63,8 @@ export async function openCommand(ctx: Context, args: OpenArgs): Promise<number>
     action = answer;
   }
 
+  // before the panes start, so dev servers find their database
+  if (args.flags.containers) startContainers(ctx, ws.containers, args.flags.dryRun);
   if (action === 'recreate') killSession(tmux, ws.session);
   if (action === 'create' || action === 'recreate') buildSession(tmux, ws, ctx.size);
 

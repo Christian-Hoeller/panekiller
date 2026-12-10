@@ -96,6 +96,7 @@
             "kill",
             "add",
             "switch",
+            "up",
             "completions",
             "help"
           ]
@@ -135,6 +136,14 @@
               }
             },
             "additionalProperties": false
+          },
+          "containers": {
+            "description": "Docker containers (names) started on open and by pk up; other running containers on the same host ports are stopped",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
           },
           "layouts": {
             "anyOf": [
@@ -216,6 +225,14 @@
                       }
                     },
                     "additionalProperties": false
+                  },
+                  "containers": {
+                    "description": "Docker containers (names) started on open and by pk up; other running containers on the same host ports are stopped",
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
                   }
                 },
                 "required": [
@@ -304,6 +321,14 @@
                         }
                       },
                       "additionalProperties": false
+                    },
+                    "containers": {
+                      "description": "Docker containers (names) started on open and by pk up; other running containers on the same host ports are stopped",
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      }
                     }
                   },
                   "required": [

@@ -5,6 +5,8 @@ import { applyEdits, modify } from 'jsonc-parser';
 import { loadConfig } from '../config/load';
 import { ID_PATTERN, type Pane, RESERVED_IDS } from '../config/schema';
 import type { Context } from '../context';
+import type { Docker } from '../docker/client';
+import { listContainers } from '../docker/containers';
 import { isInside, tildify } from '../util/paths';
 import { cancelled } from './prompt';
 
@@ -84,10 +86,15 @@ export type LayoutDraft = { id: string; panes: PaneEntry[] };
 /** Project entry: a single layout object, or an array + default when there are several. */
 export const orShell = (panes: PaneEntry[]): PaneEntry[] => (panes.length ? panes : [{ name: 'shell' }]);
 
-export function buildEntry(root: string, layouts: LayoutDraft[]): Record<string, unknown> {
-  if (layouts.length <= 1) return { root, layouts: { panes: orShell(layouts[0]?.panes ?? []) } };
+export function buildEntry(
+  root: string,
+  layouts: LayoutDraft[],
+  containers: readonly string[] = [],
+): Record<string, unknown> {
+  const base = { root, ...(containers.length && { containers: [...containers] }) };
+  if (layouts.length <= 1) return { ...base, layouts: { panes: orShell(layouts[0]?.panes ?? []) } };
   return {
-    root,
+    ...base,
     default: layouts[0]?.id,
     layouts: layouts.map((l) => ({ id: l.id, panes: orShell(l.panes) })),
   };
@@ -212,6 +219,34 @@ export async function addLayouts(
   }
 }
 
+/**
+ * Multiselect over all docker containers (plus configured ones docker doesn't know), `existing` preselected.
+ * Undefined when there is nothing to offer (no docker, no containers): nothing is asked then.
+ */
+export async function pickContainers(
+  docker: Docker,
+  existing: readonly string[] = [],
+): Promise<string[] | undefined> {
+  const all = listContainers(docker) ?? [];
+  const extra = existing.filter((n) => !all.some((c) => c.name === n));
+  if (!all.length && !extra.length) return undefined;
+  return cancelled(
+    await p.multiselect({
+      message: 'Docker containers to start with it (stops others on the same ports)',
+      required: false,
+      initialValues: [...existing],
+      options: [
+        ...all.map((c) => ({
+          value: c.name,
+          label: c.name,
+          hint: `${c.running ? 'running' : 'stopped'}${c.ports.length ? `, ${c.ports.join(' ')}` : ''}`,
+        })),
+        ...extra.map((n) => ({ value: n, label: n, hint: 'not found' })),
+      ],
+    }),
+  );
+}
+
 export async function addCommand(ctx: Context): Promise<number> {
   const { config, path, text } = loadConfig({ env: ctx.env, home: ctx.home, notice: ctx.err });
   const existing = Object.keys(config.projects);
@@ -229,8 +264,9 @@ export async function addCommand(ctx: Context): Promise<number> {
     { id: 'dev', panes: await pickPanes(candidates, ctx.cwd, 'Panes (space to toggle)') },
   ];
   await addLayouts(layouts, candidates, ctx.cwd);
+  const containers = await pickContainers(ctx.docker({ dryRun: false }));
 
-  const entry = buildEntry(rootFor(ctx.cwd, dirname(path), ctx.home), layouts);
+  const entry = buildEntry(rootFor(ctx.cwd, dirname(path), ctx.home), layouts, containers);
   writeFileSync(path, insertProject(text, id, entry));
   p.note(JSON.stringify({ [id]: entry }, null, 2), `Added to ${tildify(path, ctx.home)}`);
   p.outro(`Run it: pk ${id}`);
