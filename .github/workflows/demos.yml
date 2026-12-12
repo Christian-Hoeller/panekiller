@@ -26,7 +26,7 @@ jobs:
         run: |
           mkdir -p "$HOME/.local/bin" && ln -sf "$PWD/dist/pk.js" "$HOME/.local/bin/pk"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - uses: charmbracelet/vhs-action@v2
+      - uses: charmbracelet/vhs-action@v3
         with:
           install-only: true
       - run: bun run demos
